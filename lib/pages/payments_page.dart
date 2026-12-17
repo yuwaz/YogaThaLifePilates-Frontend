@@ -618,6 +618,24 @@ class _PaymentsPageState extends ConsumerState<PaymentsPage> {
   List<Expense>? _lastExpensesSource;
   bool _needsFinanceRecompute = true;
 
+  /// Avatar tap on the Members tab: open the member profile (same gate as
+  /// the payment records) and refresh members on return since the balance
+  /// may change there.
+  Future<void> _openMemberDetail(Member member) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MemberDetailPage(
+          member: member,
+          salons: ref.read(salonsProvider).salons,
+          equipment: ref.read(equipmentProvider).equipmentList,
+          token: widget.token,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await ref.read(memberProvider.notifier).fetchMembers(widget.token);
+  }
+
   Future<void> _refreshFinanceData() async {
     await ref.read(paymentProvider.notifier).fetchPayments(widget.token);
     await ref.read(expenseProvider.notifier).fetchExpenses(widget.token);
@@ -1047,20 +1065,32 @@ class _PaymentsPageState extends ConsumerState<PaymentsPage> {
                                 );
                               },
                               child: ListTile(
-                                leading: CircleAvatar(
-                                  backgroundColor: _memberTypeColor(
-                                    member,
-                                    memberTypeById,
-                                  ),
-                                  child: Text(
-                                    member.name.isNotEmpty
-                                        ? member.name[0]
-                                        : '?',
-                                    style: TextStyle(
-                                      color: _avatarForeground(
-                                        _memberTypeColor(
-                                          member,
-                                          memberTypeById,
+                                leading: GestureDetector(
+                                  key: ValueKey('memberAvatar-${member.id}'),
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap:
+                                      member is Member &&
+                                          canOpenMemberDetail(
+                                            ref.read(authProvider),
+                                            member,
+                                          )
+                                      ? () => _openMemberDetail(member)
+                                      : null,
+                                  child: CircleAvatar(
+                                    backgroundColor: _memberTypeColor(
+                                      member,
+                                      memberTypeById,
+                                    ),
+                                    child: Text(
+                                      member.name.isNotEmpty
+                                          ? member.name[0]
+                                          : '?',
+                                      style: TextStyle(
+                                        color: _avatarForeground(
+                                          _memberTypeColor(
+                                            member,
+                                            memberTypeById,
+                                          ),
                                         ),
                                       ),
                                     ),

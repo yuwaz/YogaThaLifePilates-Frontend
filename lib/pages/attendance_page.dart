@@ -51,6 +51,23 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
   List<Attendance>? _lastAttendanceSource;
   bool _needsAttendanceRecompute = true;
 
+  /// Avatar tap on the Members tab: open the member profile (same gate as
+  /// the records tab) and refresh members on return since lessons may change.
+  Future<void> _openMemberDetail(Member member) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MemberDetailPage(
+          member: member,
+          salons: ref.read(salonsProvider).salons,
+          equipment: ref.read(equipmentProvider).equipmentList,
+          token: widget.token,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await ref.read(memberProvider.notifier).fetchMembers(widget.token);
+  }
+
   Future<void> _refreshAttendance() async {
     if (!mounted || _isRefreshing) return;
     _isRefreshing = true;
@@ -384,20 +401,34 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
                                         vertical: 6,
                                       ),
                                       child: ListTile(
-                                        leading: CircleAvatar(
-                                          backgroundColor: memberTypeColor,
-                                          child: Text(
-                                            member.name.isNotEmpty
-                                                ? member.name[0]
-                                                : '?',
-                                            style: TextStyle(
-                                              color:
-                                                  memberTypeColor
-                                                          .computeLuminance() >
-                                                      0.5
-                                                  ? AppDesignTokens.textPrimary
-                                                  : AppDesignTokens
-                                                        .primaryActionForeground,
+                                        leading: GestureDetector(
+                                          key: ValueKey(
+                                            'memberAvatar-${member.id}',
+                                          ),
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap:
+                                              canOpenMemberDetail(
+                                                ref.read(authProvider),
+                                                member,
+                                              )
+                                              ? () => _openMemberDetail(member)
+                                              : null,
+                                          child: CircleAvatar(
+                                            backgroundColor: memberTypeColor,
+                                            child: Text(
+                                              member.name.isNotEmpty
+                                                  ? member.name[0]
+                                                  : '?',
+                                              style: TextStyle(
+                                                color:
+                                                    memberTypeColor
+                                                            .computeLuminance() >
+                                                        0.5
+                                                    ? AppDesignTokens
+                                                          .textPrimary
+                                                    : AppDesignTokens
+                                                          .primaryActionForeground,
+                                              ),
                                             ),
                                           ),
                                         ),

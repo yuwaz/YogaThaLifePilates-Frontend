@@ -5,6 +5,9 @@ import '../models/member.dart';
 import '../models/reservation.dart';
 import 'reservation_form_dialog.dart';
 import 'reservation_detail_dialog.dart';
+import 'member_detail_page.dart';
+import '../providers/auth_provider.dart';
+import '../utils/staff_access.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
@@ -715,10 +718,28 @@ class _EquipmentReservationGridState extends State<_EquipmentReservationGrid> {
             ),
             child: GestureDetector(
               onTap: () async {
+                final pageRef = context
+                    .findAncestorStateOfType<_ReservationsPageState>()
+                    ?.ref;
+                Member? reservationMember;
+                for (final m in widget.members) {
+                  if (m.id == reservation.memberId) {
+                    reservationMember = m;
+                    break;
+                  }
+                }
+                final canOpenMember =
+                    pageRef != null &&
+                    reservationMember != null &&
+                    canOpenMemberDetail(
+                      pageRef.read(authProvider),
+                      reservationMember,
+                    );
                 final String? deleteScope = await showDialog<String>(
                   context: context,
                   builder: (ctx) => ReservationDetailDialog(
                     reservation: reservation,
+                    canOpenMember: canOpenMember,
                     onEdit: () async {
                       Navigator.of(ctx).pop();
                       final result = await showDialog(
@@ -753,6 +774,33 @@ class _EquipmentReservationGridState extends State<_EquipmentReservationGrid> {
                     },
                   ),
                 );
+                if (deleteScope == ReservationDetailDialog.openMemberResult) {
+                  // Dialog is already closed; push the profile on top so the
+                  // calendar (date, view, salon, scroll) is preserved.
+                  if (!context.mounted ||
+                      reservationMember == null ||
+                      pageRef == null) {
+                    return;
+                  }
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => MemberDetailPage(
+                        member: reservationMember!,
+                        salons: pageRef.read(salonsProvider).salons,
+                        equipment: pageRef
+                            .read(equipmentProvider)
+                            .equipmentList,
+                        token: widget.token,
+                      ),
+                    ),
+                  );
+                  if (!context.mounted) return;
+                  // Packages/lessons may have changed on the profile.
+                  await pageRef
+                      .read(memberProvider.notifier)
+                      .fetchMembers(widget.token);
+                  return;
+                }
                 if (deleteScope == 'single' || deleteScope == 'future') {
                   final pageState = context
                       .findAncestorStateOfType<_ReservationsPageState>();

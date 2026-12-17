@@ -4,13 +4,22 @@ import '../l10n/app_localizations.dart';
 import '../theme/app_design_tokens.dart';
 
 class ReservationDetailDialog extends StatelessWidget {
+  /// Result popped when the member row is tapped; the caller closes the
+  /// dialog first (via this pop) and then navigates to the member profile.
+  static const String openMemberResult = 'openMember';
+
   final Reservation reservation;
   final VoidCallback? onEdit;
+
+  /// Whether the viewer may open this member's profile; the member row is
+  /// only tappable (with a chevron) when true.
+  final bool canOpenMember;
 
   const ReservationDetailDialog({
     Key? key,
     required this.reservation,
     this.onEdit,
+    this.canOpenMember = false,
   }) : super(key: key);
 
   @override
@@ -31,9 +40,28 @@ class ReservationDetailDialog extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '${loc?.translate('member') ?? 'Member'}: ${reservation.memberName}',
-            style: AppTypography.bodyStrong,
+          InkWell(
+            key: const ValueKey('reservationMemberRow'),
+            borderRadius: BorderRadius.circular(6),
+            onTap: canOpenMember
+                ? () => Navigator.of(context).pop(openMemberResult)
+                : null,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${loc?.translate('member') ?? 'Member'}: ${reservation.memberName}',
+                    style: AppTypography.bodyStrong,
+                  ),
+                ),
+                if (canOpenMember)
+                  const Icon(
+                    Icons.chevron_right,
+                    size: 18,
+                    color: AppDesignTokens.textSecondary,
+                  ),
+              ],
+            ),
           ),
           Row(
             children: [

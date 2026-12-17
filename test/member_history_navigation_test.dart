@@ -142,8 +142,12 @@ class _Members extends MemberNotifier {
   _Members(super.ref) {
     state = MemberState(members: [member], status: MemberStatus.loaded);
   }
+  int fetches = 0;
   @override
-  Future<void> fetchMembers(String token) async {}
+  Future<void> fetchMembers(String token) async {
+    fetches++;
+  }
+
   @override
   Future<void> fetchAllMembers(String token) async {}
 }
@@ -473,6 +477,118 @@ void main() {
       await tester.tap(row);
       await tester.pumpAndSettle();
       expect(find.byType(MemberDetailPage), findsNothing);
+    });
+  });
+
+  group('Members-tab avatar opens member detail', () {
+    testWidgets('finance: avatar navigates, row still opens payment history', (
+      tester,
+    ) async {
+      final h = Harness();
+      await run(tester, h, () async {
+        await tester.pumpWidget(
+          h.build(
+            const PaymentsPage(
+              token: 'tok',
+              isAdmin: true,
+              instructorSalonIds: [],
+            ),
+            role: 'admin',
+          ),
+        );
+        await tester.pumpAndSettle();
+        // Search filter that must survive the round trip.
+        await tester.enterText(find.byType(TextField).first, 'Ay');
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pumpAndSettle();
+
+        final avatar = find.byKey(const ValueKey('memberAvatar-7'));
+        expect(avatar, findsOneWidget);
+        await tester.tap(avatar);
+        await tester.pumpAndSettle();
+        expect(find.byType(MemberDetailPage), findsOneWidget);
+        expect(find.byType(MemberPaymentDetailsPage), findsNothing);
+
+        final members = h.container.read(memberProvider.notifier) as _Members;
+        final fetchesBefore = members.fetches;
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(PaymentsPage), findsOneWidget);
+        expect(find.text('Ay'), findsOneWidget, reason: 'search preserved');
+        expect(avatar, findsOneWidget, reason: 'members tab still selected');
+        expect(
+          members.fetches,
+          fetchesBefore + 1,
+          reason: 'members refreshed on return',
+        );
+
+        // The rest of the row keeps its original payment-history navigation.
+        await tester.tap(find.text('Ayşe'));
+        await tester.pumpAndSettle();
+        expect(find.byType(MemberPaymentDetailsPage), findsOneWidget);
+      });
+    });
+
+    testWidgets('attendance: avatar navigates and refreshes on return', (
+      tester,
+    ) async {
+      final h = Harness();
+      await run(tester, h, () async {
+        await tester.pumpWidget(
+          h.build(
+            const AttendancePage(
+              token: 'tok',
+              isAdmin: true,
+              instructorSalonIds: [],
+            ),
+            role: 'admin',
+            attendanceLoaded: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final avatar = find.byKey(const ValueKey('memberAvatar-7'));
+        expect(avatar, findsOneWidget);
+        // Attendance action button is still present next to the avatar.
+        expect(find.text('Yoklama Al'), findsOneWidget);
+
+        final members = h.container.read(memberProvider.notifier) as _Members;
+        final fetchesBefore = members.fetches;
+        await tester.tap(avatar);
+        await tester.pumpAndSettle();
+        expect(find.byType(MemberDetailPage), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(avatar, findsOneWidget);
+        expect(find.text('Yoklama Al'), findsOneWidget);
+        expect(members.fetches, fetchesBefore + 1);
+      });
+    });
+
+    testWidgets('avatar is inert for an instructor without member access', (
+      tester,
+    ) async {
+      final h = Harness();
+      await run(tester, h, () async {
+        await tester.pumpWidget(
+          h.build(
+            const PaymentsPage(
+              token: 'tok',
+              isAdmin: false,
+              instructorSalonIds: [9],
+            ),
+            role: 'instructor',
+            salons: const [9],
+            permissions: const ['payments'],
+          ),
+        );
+        await tester.pumpAndSettle();
+        final avatar = find.byKey(const ValueKey('memberAvatar-7'));
+        expect(avatar, findsOneWidget);
+        expect(tester.widget<GestureDetector>(avatar).onTap, isNull);
+        await tester.tap(avatar);
+        await tester.pumpAndSettle();
+        expect(find.byType(MemberDetailPage), findsNothing);
+      });
     });
   });
 }
