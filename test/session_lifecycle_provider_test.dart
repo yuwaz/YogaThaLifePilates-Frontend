@@ -22,6 +22,8 @@ import 'package:frontend/providers/reservation_provider.dart';
 import 'package:frontend/providers/salons_provider.dart';
 import 'package:frontend/providers/session_lifecycle_provider.dart';
 import 'package:frontend/providers/studio_onboarding_provider.dart';
+import 'package:frontend/providers/studio_setup_progress_provider.dart';
+import 'package:frontend/providers/guided_tour_provider.dart';
 import 'package:frontend/providers/subscription_catalog_provider.dart';
 import 'package:frontend/providers/subscription_enforcement_provider.dart';
 import 'package:frontend/providers/subscription_native_purchase_processing_provider.dart';
@@ -230,6 +232,12 @@ String _providerName(Object provider) {
   if (identical(provider, studioOnboardingProvider)) {
     return 'studioOnboarding';
   }
+  if (identical(provider, studioSetupProgressProvider)) {
+    return 'studioSetupProgress';
+  }
+  if (identical(provider, guidedTourControllerProvider)) {
+    return 'guidedTour';
+  }
   if (identical(provider, instructorsProvider)) {
     return 'instructors';
   }
@@ -326,6 +334,8 @@ void main() {
         'payment',
         'attendance',
         'studioOnboarding',
+        'studioSetupProgress',
+        'guidedTour',
         'instructors',
         'lessonPackages',
         'expense',

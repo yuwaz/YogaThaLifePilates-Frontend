@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'subscription_enforcement_provider.dart';
+import 'studio_setup_progress_provider.dart';
 
 class MemberType {
   final String id;
@@ -152,6 +153,8 @@ class MemberTypesProvider extends StateNotifier<MemberTypesState> {
     clearSubscriptionEnforcementSignal(_ref.read);
   }
 
+  void _markSetupProgressStale() => markSetupProgressStale(_ref.read);
+
   Future<void> fetchMemberTypes() async {
     state = state.copyWith(isLoading: true, error: null);
     try {
@@ -197,6 +200,7 @@ class MemberTypesProvider extends StateNotifier<MemberTypesState> {
       // ignore: avoid_print
       if (response.statusCode == 201) {
         _clearSignal();
+        _markSetupProgressStale();
         await fetchMemberTypes();
       } else {
         _reportSignal(response);
@@ -234,6 +238,7 @@ class MemberTypesProvider extends StateNotifier<MemberTypesState> {
       // ignore: avoid_print
       if (response.statusCode == 200) {
         _clearSignal();
+        _markSetupProgressStale();
         await fetchMemberTypes();
       } else {
         _reportSignal(response);
@@ -269,6 +274,7 @@ class MemberTypesProvider extends StateNotifier<MemberTypesState> {
         return;
       }
       _clearSignal();
+      _markSetupProgressStale();
       await fetchMemberTypes();
     } catch (e) {
       state = state.copyWith(isLoading: false, error: _deleteFallbackMessage);

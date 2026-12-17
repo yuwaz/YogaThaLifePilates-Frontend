@@ -57,6 +57,10 @@ class StudioOnboardingAdvanceResult {
   final bool success;
   final bool requirementNotMet;
   final bool shouldRefetch;
+
+  /// Backend rejected the transition with 403 STUDIO_OWNER_REQUIRED: only
+  /// the verified studio owner may advance onboarding.
+  final bool ownerRequired;
   final String? requiredStep;
   final String? userMessage;
 
@@ -64,6 +68,7 @@ class StudioOnboardingAdvanceResult {
     required this.success,
     this.requirementNotMet = false,
     this.shouldRefetch = false,
+    this.ownerRequired = false,
     this.requiredStep,
     this.userMessage,
   });
@@ -384,6 +389,17 @@ class StudioOnboardingProvider extends StateNotifier<StudioOnboardingState> {
 
       final message = _extractMessage(response);
       final normalizedError = (rawError ?? message).toLowerCase();
+      if (response.statusCode == 403 &&
+          normalizedError.contains('studio_owner_required')) {
+        // Keep the backend code in the message so action feedback maps it to
+        // the localized owner-required reason.
+        state = state.copyWith(advancing: false, error: null);
+        return StudioOnboardingAdvanceResult(
+          success: false,
+          ownerRequired: true,
+          userMessage: rawError ?? message,
+        );
+      }
       final requirementNotMet = normalizedError.contains('requirement not met');
       final invalidTransition =
           normalizedError.contains('invalid onboarding step') ||

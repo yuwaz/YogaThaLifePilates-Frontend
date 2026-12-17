@@ -18,7 +18,10 @@ import '../providers/salons_provider.dart';
 import '../providers/equipment_provider.dart';
 import '../providers/instructors_provider.dart' show instructorsProvider;
 import '../providers/locale_provider.dart';
+import '../providers/guided_tour_provider.dart';
+import '../providers/main_navigation_provider.dart';
 import '../widgets/dismiss_keyboard.dart';
+import '../widgets/guided_tour_target.dart';
 import '../widgets/logout_button.dart';
 import '../widgets/notification_bell_button.dart';
 import '../widgets/notification_settings_section.dart';
@@ -67,6 +70,9 @@ class SettingsPage extends ConsumerWidget {
       const Tab(text: 'Hesabım'),
       const Tab(text: 'Şifre Değiştir'),
     ];
+    // Setup requirement key per tab index (null for non-resource tabs); the
+    // guided tour targets these sections and tracks which one is open.
+    final tabRequirements = <String?>[null, null];
     final tabViews = <Widget>[
       const _AccountSection(),
       const _ChangePasswordSection(),
@@ -81,16 +87,43 @@ class SettingsPage extends ConsumerWidget {
         Tab(text: loc?.translate('notificationSettings') ?? 'Notifications'),
       );
       tabViews.add(const NotificationSettingsSection());
+      tabRequirements.addAll([null, null]);
     }
 
     if (canManageSettings) {
+      Tab sectionTab(String requirement, String label) => Tab(
+        child: GuidedTourTarget(
+          id: GuidedTourTargets.settingsSection(requirement),
+          child: Text(label, softWrap: false, overflow: TextOverflow.fade),
+        ),
+      );
       tabs.addAll([
-        Tab(text: loc?.translate('instructors') ?? 'Instructors'),
-        Tab(text: loc?.translate('lessonPackages') ?? 'Lesson Packages'),
-        Tab(text: loc?.translate('memberType') ?? 'Member Types'),
-        Tab(text: loc?.translate('paymentMethods') ?? 'Payment Methods'),
-        Tab(text: loc?.translate('salon') ?? 'Salons'),
-        Tab(text: loc?.translate('equipment') ?? 'Equipment'),
+        sectionTab(
+          'teachingUsers',
+          loc?.translate('instructors') ?? 'Instructors',
+        ),
+        sectionTab(
+          'lessonPackages',
+          loc?.translate('lessonPackages') ?? 'Lesson Packages',
+        ),
+        sectionTab(
+          'memberTypes',
+          loc?.translate('memberType') ?? 'Member Types',
+        ),
+        sectionTab(
+          'paymentMethods',
+          loc?.translate('paymentMethods') ?? 'Payment Methods',
+        ),
+        sectionTab('salons', loc?.translate('salon') ?? 'Salons'),
+        sectionTab('equipment', loc?.translate('equipment') ?? 'Equipment'),
+      ]);
+      tabRequirements.addAll([
+        'teachingUsers',
+        'lessonPackages',
+        'memberTypes',
+        'paymentMethods',
+        'salons',
+        'equipment',
       ]);
 
       tabViews.addAll([
@@ -172,14 +205,27 @@ class SettingsPage extends ConsumerWidget {
           children: [
             Material(
               color: AppDesignTokens.surface,
-              child: TabBar(
-                isScrollable: true,
-                labelColor: AppDesignTokens.textPrimary,
-                unselectedLabelColor: AppDesignTokens.textSecondary,
-                indicatorColor: AppDesignTokens.primaryAction,
-                labelStyle: AppTypography.label,
-                unselectedLabelStyle: AppTypography.label,
-                tabs: tabs,
+              child: _SettingsSectionSync(
+                tabRequirements: tabRequirements,
+                child: TabBar(
+                  isScrollable: true,
+                  labelColor: AppDesignTokens.textPrimary,
+                  unselectedLabelColor: AppDesignTokens.textSecondary,
+                  indicatorColor: AppDesignTokens.primaryAction,
+                  labelStyle: AppTypography.label,
+                  unselectedLabelStyle: AppTypography.label,
+                  onTap: (index) {
+                    final requirement = tabRequirements[index];
+                    if (requirement != null) {
+                      ref
+                          .read(guidedTourControllerProvider.notifier)
+                          .notifyTargetActivated(
+                            GuidedTourTargets.settingsSection(requirement),
+                          );
+                    }
+                  },
+                  tabs: tabs,
+                ),
               ),
             ),
             Expanded(child: TabBarView(children: tabViews)),
@@ -188,6 +234,68 @@ class SettingsPage extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Publishes the open Settings section (also on swipes) so the guided tour
+/// can skip "open this section" and resume correctly after forms close.
+class _SettingsSectionSync extends ConsumerStatefulWidget {
+  final List<String?> tabRequirements;
+  final Widget child;
+  const _SettingsSectionSync({
+    required this.tabRequirements,
+    required this.child,
+  });
+
+  @override
+  ConsumerState<_SettingsSectionSync> createState() =>
+      _SettingsSectionSyncState();
+}
+
+class _SettingsSectionSyncState extends ConsumerState<_SettingsSectionSync> {
+  TabController? _controller;
+  late final StateController<String?> _activeSection;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeSection = ref.read(settingsActiveSectionProvider.notifier);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final controller = DefaultTabController.of(context);
+    if (!identical(controller, _controller)) {
+      _controller?.removeListener(_publish);
+      _controller = controller..addListener(_publish);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _publish());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _SettingsSectionSync oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tabRequirements != widget.tabRequirements) _publish();
+  }
+
+  void _publish() {
+    if (!mounted) return;
+    final index = _controller?.index;
+    final requirement = index != null && index < widget.tabRequirements.length
+        ? widget.tabRequirements[index]
+        : null;
+    if (_activeSection.state != requirement) _activeSection.state = requirement;
+  }
+
+  @override
+  void dispose() {
+    _controller?.removeListener(_publish);
+    if (_activeSection.state != null) _activeSection.state = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _AccountSection extends ConsumerStatefulWidget {
@@ -883,18 +991,21 @@ class _InstructorsSection extends ConsumerWidget {
         Positioned(
           bottom: 16,
           right: 16,
-          child: FloatingActionButton(
-            backgroundColor: AppDesignTokens.primaryAction,
-            foregroundColor: AppDesignTokens.primaryActionForeground,
-            key: const ValueKey('addInstructorFab'),
-            onPressed: () => showStaffMemberDialog(
-              context,
-              ref,
-              salonsState.salons,
-              access: access,
+          child: GuidedTourTarget(
+            id: GuidedTourTargets.settingsAdd('teachingUsers'),
+            child: FloatingActionButton(
+              backgroundColor: AppDesignTokens.primaryAction,
+              foregroundColor: AppDesignTokens.primaryActionForeground,
+              key: const ValueKey('addInstructorFab'),
+              onPressed: () => showStaffMemberDialog(
+                context,
+                ref,
+                salonsState.salons,
+                access: access,
+              ),
+              child: const Icon(AppIcons.create),
+              tooltip: 'Eğitmen Ekle',
             ),
-            child: const Icon(AppIcons.create),
-            tooltip: 'Eğitmen Ekle',
           ),
         ),
       ],
@@ -1772,13 +1883,16 @@ class _LessonPackagesSection extends ConsumerWidget {
         Positioned(
           bottom: 16,
           right: 16,
-          child: FloatingActionButton(
-            backgroundColor: AppDesignTokens.primaryAction,
-            foregroundColor: AppDesignTokens.primaryActionForeground,
-            key: const ValueKey('addLessonPackageFab'),
-            onPressed: () => _showLessonPackageDialog(context, ref),
-            child: const Icon(AppIcons.create),
-            tooltip: 'Ders Paketi Ekle',
+          child: GuidedTourTarget(
+            id: GuidedTourTargets.settingsAdd('lessonPackages'),
+            child: FloatingActionButton(
+              backgroundColor: AppDesignTokens.primaryAction,
+              foregroundColor: AppDesignTokens.primaryActionForeground,
+              key: const ValueKey('addLessonPackageFab'),
+              onPressed: () => _showLessonPackageDialog(context, ref),
+              child: const Icon(AppIcons.create),
+              tooltip: 'Ders Paketi Ekle',
+            ),
           ),
         ),
       ],
@@ -2236,13 +2350,16 @@ class _MemberTypesSection extends ConsumerWidget {
         Positioned(
           bottom: 16,
           right: 16,
-          child: FloatingActionButton(
-            backgroundColor: AppDesignTokens.primaryAction,
-            foregroundColor: AppDesignTokens.primaryActionForeground,
-            key: const ValueKey('addMemberTypeFab'),
-            onPressed: () => _showMemberTypeDialog(context, ref),
-            child: const Icon(AppIcons.create),
-            tooltip: 'Üye Tipi Ekle',
+          child: GuidedTourTarget(
+            id: GuidedTourTargets.settingsAdd('memberTypes'),
+            child: FloatingActionButton(
+              backgroundColor: AppDesignTokens.primaryAction,
+              foregroundColor: AppDesignTokens.primaryActionForeground,
+              key: const ValueKey('addMemberTypeFab'),
+              onPressed: () => _showMemberTypeDialog(context, ref),
+              child: const Icon(AppIcons.create),
+              tooltip: 'Üye Tipi Ekle',
+            ),
           ),
         ),
       ],
@@ -2668,13 +2785,16 @@ class _PaymentMethodsSection extends ConsumerWidget {
         Positioned(
           bottom: 16,
           right: 16,
-          child: FloatingActionButton(
-            backgroundColor: AppDesignTokens.primaryAction,
-            foregroundColor: AppDesignTokens.primaryActionForeground,
-            key: const ValueKey('addPaymentMethodFab'),
-            onPressed: () => _showPaymentMethodDialog(context, ref),
-            child: const Icon(AppIcons.create),
-            tooltip: 'Ödeme Yöntemi Ekle',
+          child: GuidedTourTarget(
+            id: GuidedTourTargets.settingsAdd('paymentMethods'),
+            child: FloatingActionButton(
+              backgroundColor: AppDesignTokens.primaryAction,
+              foregroundColor: AppDesignTokens.primaryActionForeground,
+              key: const ValueKey('addPaymentMethodFab'),
+              onPressed: () => _showPaymentMethodDialog(context, ref),
+              child: const Icon(AppIcons.create),
+              tooltip: 'Ödeme Yöntemi Ekle',
+            ),
           ),
         ),
       ],
@@ -2942,13 +3062,16 @@ class _SalonsSection extends ConsumerWidget {
         Positioned(
           bottom: 16,
           right: 16,
-          child: FloatingActionButton(
-            backgroundColor: AppDesignTokens.primaryAction,
-            foregroundColor: AppDesignTokens.primaryActionForeground,
-            key: const ValueKey('addSalonFab'),
-            onPressed: () => _showSalonDialog(context, ref),
-            child: const Icon(AppIcons.create),
-            tooltip: 'Salon Ekle',
+          child: GuidedTourTarget(
+            id: GuidedTourTargets.settingsAdd('salons'),
+            child: FloatingActionButton(
+              backgroundColor: AppDesignTokens.primaryAction,
+              foregroundColor: AppDesignTokens.primaryActionForeground,
+              key: const ValueKey('addSalonFab'),
+              onPressed: () => _showSalonDialog(context, ref),
+              child: const Icon(AppIcons.create),
+              tooltip: 'Salon Ekle',
+            ),
           ),
         ),
       ],
@@ -3244,14 +3367,17 @@ class _EquipmentSection extends ConsumerWidget {
         Positioned(
           bottom: 16,
           right: 16,
-          child: FloatingActionButton(
-            backgroundColor: AppDesignTokens.primaryAction,
-            foregroundColor: AppDesignTokens.primaryActionForeground,
-            key: const ValueKey('addEquipmentFab'),
-            onPressed: () =>
-                _showEquipmentDialog(context, ref, salonsState.salons),
-            child: const Icon(AppIcons.create),
-            tooltip: 'Ekipman Ekle',
+          child: GuidedTourTarget(
+            id: GuidedTourTargets.settingsAdd('equipment'),
+            child: FloatingActionButton(
+              backgroundColor: AppDesignTokens.primaryAction,
+              foregroundColor: AppDesignTokens.primaryActionForeground,
+              key: const ValueKey('addEquipmentFab'),
+              onPressed: () =>
+                  _showEquipmentDialog(context, ref, salonsState.salons),
+              child: const Icon(AppIcons.create),
+              tooltip: 'Ekipman Ekle',
+            ),
           ),
         ),
       ],

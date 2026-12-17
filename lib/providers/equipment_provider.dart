@@ -5,6 +5,7 @@ import 'dart:convert';
 import '../models/equipment.dart';
 import 'secure_storage_service.dart';
 import 'subscription_enforcement_provider.dart';
+import 'studio_setup_progress_provider.dart';
 
 final equipmentProvider =
     StateNotifierProvider<EquipmentProvider, EquipmentState>(
@@ -72,6 +73,8 @@ class EquipmentProvider extends StateNotifier<EquipmentState> {
     clearSubscriptionEnforcementSignal(_ref.read);
   }
 
+  void _markSetupProgressStale() => markSetupProgressStale(_ref.read);
+
   Future<Map<String, String>> _authHeaders() async {
     final token = await _storage.getToken();
     return {
@@ -133,6 +136,7 @@ class EquipmentProvider extends StateNotifier<EquipmentState> {
       );
       if (response.statusCode == 201) {
         _clearSignal();
+        _markSetupProgressStale();
         fetchEquipment();
       } else {
         _reportSignal(response);
@@ -172,6 +176,7 @@ class EquipmentProvider extends StateNotifier<EquipmentState> {
       );
       if (response.statusCode == 200) {
         _clearSignal();
+        _markSetupProgressStale();
         fetchEquipment();
       } else {
         _reportSignal(response);
@@ -207,6 +212,7 @@ class EquipmentProvider extends StateNotifier<EquipmentState> {
         return;
       }
       _clearSignal();
+      _markSetupProgressStale();
       await fetchEquipment();
     } catch (e) {
       state = state.copyWith(isLoading: false, error: _deleteFallbackMessage);

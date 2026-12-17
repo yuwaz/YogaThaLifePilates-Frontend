@@ -5,6 +5,7 @@ import 'dart:convert';
 import '../models/salon.dart';
 import 'secure_storage_service.dart';
 import 'subscription_enforcement_provider.dart';
+import 'studio_setup_progress_provider.dart';
 
 final salonsProvider = StateNotifierProvider<SalonsProvider, SalonsState>(
   (ref) => SalonsProvider(ref),
@@ -63,6 +64,8 @@ class SalonsProvider extends StateNotifier<SalonsState> {
     clearSubscriptionEnforcementSignal(_ref.read);
   }
 
+  void _markSetupProgressStale() => markSetupProgressStale(_ref.read);
+
   Future<Map<String, String>> _authHeaders() async {
     final token = await _storage.getToken();
     return {
@@ -116,6 +119,7 @@ class SalonsProvider extends StateNotifier<SalonsState> {
       );
       if (response.statusCode == 201) {
         _clearSignal();
+        _markSetupProgressStale();
         fetchSalons();
       } else {
         _reportSignal(response);
@@ -148,6 +152,7 @@ class SalonsProvider extends StateNotifier<SalonsState> {
       );
       if (response.statusCode == 200) {
         _clearSignal();
+        _markSetupProgressStale();
         fetchSalons();
       } else {
         _reportSignal(response);
@@ -183,6 +188,7 @@ class SalonsProvider extends StateNotifier<SalonsState> {
         return;
       }
       _clearSignal();
+      _markSetupProgressStale();
       await fetchSalons();
     } catch (e) {
       state = state.copyWith(isLoading: false, error: _deleteFallbackMessage);

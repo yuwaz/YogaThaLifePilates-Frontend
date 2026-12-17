@@ -6,6 +6,7 @@ import '../models/instructor.dart' as model;
 import '../utils/staff_access.dart';
 import 'secure_storage_service.dart';
 import 'subscription_enforcement_provider.dart';
+import 'studio_setup_progress_provider.dart';
 
 final instructorsProvider =
     StateNotifierProvider<InstructorsProvider, InstructorsState>(
@@ -62,6 +63,8 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
   void _clearSignal() {
     clearSubscriptionEnforcementSignal(_ref.read);
   }
+
+  void _markSetupProgressStale() => markSetupProgressStale(_ref.read);
 
   Future<Map<String, String>> _authHeaders() async {
     final token = await (_tokenReader?.call() ?? _storage.getToken());
@@ -183,6 +186,7 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
       print('Instructor create response status: ${response.statusCode}');
       if (response.statusCode == 201) {
         _clearSignal();
+        _markSetupProgressStale();
         // Parse single object from response
         final data = json.decode(response.body);
         model.Instructor.fromJson(data);
@@ -219,6 +223,7 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
       print('Instructor update response status: ${response.statusCode}');
       if (response.statusCode == 200) {
         _clearSignal();
+        _markSetupProgressStale();
         await fetchInstructors();
       } else {
         _failWith(response);
@@ -248,6 +253,7 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
         );
       }
       _clearSignal();
+      _markSetupProgressStale();
       await fetchInstructors();
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());

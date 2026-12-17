@@ -5,6 +5,7 @@ import 'dart:convert';
 import '../models/lesson_package.dart' as model_lesson;
 import 'secure_storage_service.dart';
 import 'subscription_enforcement_provider.dart';
+import 'studio_setup_progress_provider.dart';
 
 final lessonPackagesProvider =
     StateNotifierProvider<LessonPackagesProvider, LessonPackagesState>(
@@ -58,6 +59,8 @@ class LessonPackagesProvider extends StateNotifier<LessonPackagesState> {
   void _clearSignal() {
     clearSubscriptionEnforcementSignal(_ref.read);
   }
+
+  void _markSetupProgressStale() => markSetupProgressStale(_ref.read);
 
   Future<Map<String, String>> _authHeaders() async {
     final token = await _storage.getToken();
@@ -133,6 +136,7 @@ class LessonPackagesProvider extends StateNotifier<LessonPackagesState> {
       print('LessonPackage create response status: ${response.statusCode}');
       if (response.statusCode == 201) {
         _clearSignal();
+        _markSetupProgressStale();
         // Parse single object from response
         final data = json.decode(response.body);
         model_lesson.LessonPackage.fromJson(data);
@@ -175,6 +179,7 @@ class LessonPackagesProvider extends StateNotifier<LessonPackagesState> {
       print('LessonPackage update response status: ${response.statusCode}');
       if (response.statusCode == 200) {
         _clearSignal();
+        _markSetupProgressStale();
         fetchLessonPackages();
       } else {
         _reportSignal(response);
@@ -216,6 +221,7 @@ class LessonPackagesProvider extends StateNotifier<LessonPackagesState> {
       }
 
       _clearSignal();
+      _markSetupProgressStale();
 
       await fetchLessonPackages();
     } catch (e) {

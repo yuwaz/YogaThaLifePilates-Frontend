@@ -16,7 +16,6 @@ import '../utils/app_bootstrap.dart';
 import '../utils/action_feedback.dart';
 import 'entry_page.dart';
 import 'main_page.dart';
-import 'studio_onboarding_page.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/dismiss_keyboard.dart';
 
@@ -151,6 +150,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           if (studioCode.isNotEmpty) {
             await storage.saveLastStudioCode(studioCode);
           }
+          final responseStudioId = data['studioId'];
+          final responseStudioCode = data['studioCode']?.toString() ?? '';
+          if (responseStudioId is num && responseStudioCode.isNotEmpty) {
+            await storage.saveStudioCodeForStudio(
+              responseStudioId.toInt(),
+              responseStudioCode,
+            );
+          }
 
           ref
               .read(authProvider.notifier)
@@ -184,12 +191,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           if (!mounted) return;
 
           switch (gateResolution.decision) {
+            // Guided Onboarding V2: legacy wizard state never blocks access.
             case OnboardingGateDecision.incomplete:
-              Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(builder: (_) => const StudioOnboardingPage()),
-                (route) => false,
-              );
-              return;
             case OnboardingGateDecision.completed:
             case OnboardingGateDecision.unavailable:
               unawaited(() async {
@@ -199,7 +202,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               }());
 
               Navigator.of(context).pushReplacement(
-                MaterialPageRoute(builder: (_) => const MainPage()),
+                MaterialPageRoute(
+                  settings: const RouteSettings(name: MainPage.routeName),
+                  builder: (_) => const MainPage(),
+                ),
               );
               return;
             case OnboardingGateDecision.unauthorized:

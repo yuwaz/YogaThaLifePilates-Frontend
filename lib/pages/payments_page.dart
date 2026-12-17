@@ -19,6 +19,7 @@ import '../providers/auth_provider.dart';
 import '../providers/equipment_provider.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/staff_access.dart';
+import '../widgets/setup_prerequisite_notice.dart';
 import '../utils/action_feedback.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/notification_bell_button.dart';
@@ -92,6 +93,14 @@ class _PaymentFormDialogState extends ConsumerState<PaymentFormDialog> {
                 final methodObjs = methods
                     .where((m) => m['id'] != null)
                     .toList();
+                if (methodObjs.isEmpty) {
+                  // Nothing to pick: explain and offer setup instead of the
+                  // dead-end "select a method" validation error.
+                  return const SetupPrerequisiteNotice(
+                    requirement: 'paymentMethods',
+                    compact: true,
+                  );
+                }
                 return DropdownButtonFormField<int>(
                   value: _selectedPaymentMethodId,
                   items: methodObjs

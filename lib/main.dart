@@ -16,6 +16,7 @@ import 'pages/member/member_studio_selection_page.dart';
 import 'pages/studio_onboarding_page.dart';
 import 'providers/auth_provider.dart';
 import 'providers/backoffice_auth_provider.dart';
+import 'providers/guided_tour_provider.dart';
 import 'providers/locale_provider.dart';
 import 'providers/member_auth_provider.dart';
 import 'providers/push_notification_provider.dart';
@@ -234,9 +235,8 @@ class _AuthInitState extends ConsumerState<AuthInit> {
         await profileRefresh;
 
         switch (gateResolution.decision) {
+          // Guided Onboarding V2: legacy wizard state never blocks access.
           case OnboardingGateDecision.incomplete:
-            _startupDestination = StartupDestination.onboarding;
-            break;
           case OnboardingGateDecision.completed:
           case OnboardingGateDecision.unavailable:
             _startupDestination = StartupDestination.main;
@@ -317,6 +317,7 @@ class MyApp extends ConsumerWidget {
     print('[Locale] MaterialApp locale: \\${locale.languageCode}');
     return MaterialApp(
       navigatorKey: appNavigatorKey,
+      navigatorObservers: [ref.read(guidedTourNavigatorObserverProvider)],
       title: AppLocalizations.of(context)?.translate('appTitle') ?? 'CepStudio',
       theme: ThemeData(
         colorScheme: const ColorScheme.light(

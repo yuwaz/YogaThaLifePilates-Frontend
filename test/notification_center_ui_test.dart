@@ -198,9 +198,7 @@ void main() {
         }
         return http.Response(
           jsonEncode({
-            'notifications': [
-              notifJson(2, readAt: '2026-10-30T09:00:00.000Z'),
-            ],
+            'notifications': [notifJson(2, readAt: '2026-10-30T09:00:00.000Z')],
             'total': 1,
           }),
           200,

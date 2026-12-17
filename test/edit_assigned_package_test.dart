@@ -115,15 +115,19 @@ void main() {
       );
     }
 
-    testWidgets('prefills saved assignment pricing, read-only identity', (tester) async {
-      await tester.pumpWidget(harness(
-        client: MockClient((_) async => http.Response('{}', 200)),
-        packageName: 'Reformer 10',
-        lessonCount: 10,
-        initialOriginalPrice: 1200,
-        initialDiscountType: 'percent',
-        initialDiscountValue: 25,
-      ));
+    testWidgets('prefills saved assignment pricing, read-only identity', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        harness(
+          client: MockClient((_) async => http.Response('{}', 200)),
+          packageName: 'Reformer 10',
+          lessonCount: 10,
+          initialOriginalPrice: 1200,
+          initialDiscountType: 'percent',
+          initialDiscountValue: 25,
+        ),
+      );
       await tester.pumpAndSettle();
 
       // Read-only identity.
@@ -141,12 +145,14 @@ void main() {
     });
 
     testWidgets('amount discount validation blocks submit', (tester) async {
-      await tester.pumpWidget(harness(
-        client: MockClient((_) async => http.Response('{}', 200)),
-        initialOriginalPrice: 1000,
-        initialDiscountType: 'amount',
-        initialDiscountValue: 2000, // exceeds price
-      ));
+      await tester.pumpWidget(
+        harness(
+          client: MockClient((_) async => http.Response('{}', 200)),
+          initialOriginalPrice: 1000,
+          initialDiscountType: 'amount',
+          initialDiscountValue: 2000, // exceeds price
+        ),
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Save'));

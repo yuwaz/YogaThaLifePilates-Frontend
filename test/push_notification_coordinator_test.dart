@@ -205,121 +205,118 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets(
-      'member session + staff surface flag routes to member inbox',
-      (tester) async {
-        final messaging = _FakePushMessagingClient();
-        final service = PushNotificationService(messaging: messaging);
-        final container = ProviderContainer(
-          overrides: [
-            // Stale surface flag says staff, but only a member session exists.
-            appSessionPreferenceProvider.overrideWithValue(
-              _FakeSessionPreference(AppSessionSurface.staff),
-            ),
-            memberAuthProvider.overrideWith(
-              (ref) => _FakeMemberAuthNotifier(ref, MemberSessionStatus.ready),
-            ),
-          ],
-        );
-        addTearDown(container.dispose);
-        await pumpApp(tester, container);
+    testWidgets('member session + staff surface flag routes to member inbox', (
+      tester,
+    ) async {
+      final messaging = _FakePushMessagingClient();
+      final service = PushNotificationService(messaging: messaging);
+      final container = ProviderContainer(
+        overrides: [
+          // Stale surface flag says staff, but only a member session exists.
+          appSessionPreferenceProvider.overrideWithValue(
+            _FakeSessionPreference(AppSessionSurface.staff),
+          ),
+          memberAuthProvider.overrideWith(
+            (ref) => _FakeMemberAuthNotifier(ref, MemberSessionStatus.ready),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await pumpApp(tester, container);
 
-        final coordinator = PushNotificationCoordinator(
-          container.read(refProvider),
-          service,
-        );
-        coordinator.start();
-        addTearDown(coordinator.dispose);
+      final coordinator = PushNotificationCoordinator(
+        container.read(refProvider),
+        service,
+      );
+      coordinator.start();
+      addTearDown(coordinator.dispose);
 
-        messaging.tapController.add(const RemoteMessage());
-        await tester.pumpAndSettle();
+      messaging.tapController.add(const RemoteMessage());
+      await tester.pumpAndSettle();
 
-        expect(find.byType(MemberNotificationsPage), findsOneWidget);
-        expect(find.byType(NotificationsPage), findsNothing);
-      },
-    );
+      expect(find.byType(MemberNotificationsPage), findsOneWidget);
+      expect(find.byType(NotificationsPage), findsNothing);
+    });
 
-    testWidgets(
-      'staff session + member surface flag routes to staff inbox',
-      (tester) async {
-        final messaging = _FakePushMessagingClient();
-        final service = PushNotificationService(messaging: messaging);
-        final container = ProviderContainer(
-          overrides: [
-            // Stale surface flag says member, but only a staff session exists.
-            appSessionPreferenceProvider.overrideWithValue(
-              _FakeSessionPreference(AppSessionSurface.member),
-            ),
-            authProvider.overrideWith(
-              (ref) => AuthNotifier()
-                ..setAuth(
-                  token: 'staff-jwt',
-                  role: 'admin',
-                  assignedSalonIds: const [],
-                  permissions: const [],
-                ),
-            ),
-          ],
-        );
-        addTearDown(container.dispose);
-        await pumpApp(tester, container);
+    testWidgets('staff session + member surface flag routes to staff inbox', (
+      tester,
+    ) async {
+      final messaging = _FakePushMessagingClient();
+      final service = PushNotificationService(messaging: messaging);
+      final container = ProviderContainer(
+        overrides: [
+          // Stale surface flag says member, but only a staff session exists.
+          appSessionPreferenceProvider.overrideWithValue(
+            _FakeSessionPreference(AppSessionSurface.member),
+          ),
+          authProvider.overrideWith(
+            (ref) => AuthNotifier()
+              ..setAuth(
+                token: 'staff-jwt',
+                role: 'admin',
+                assignedSalonIds: const [],
+                permissions: const [],
+              ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await pumpApp(tester, container);
 
-        final coordinator = PushNotificationCoordinator(
-          container.read(refProvider),
-          service,
-        );
-        coordinator.start();
-        addTearDown(coordinator.dispose);
+      final coordinator = PushNotificationCoordinator(
+        container.read(refProvider),
+        service,
+      );
+      coordinator.start();
+      addTearDown(coordinator.dispose);
 
-        messaging.tapController.add(const RemoteMessage());
-        await tester.pumpAndSettle();
+      messaging.tapController.add(const RemoteMessage());
+      await tester.pumpAndSettle();
 
-        expect(find.byType(NotificationsPage), findsOneWidget);
-        expect(find.byType(MemberNotificationsPage), findsNothing);
-      },
-    );
+      expect(find.byType(NotificationsPage), findsOneWidget);
+      expect(find.byType(MemberNotificationsPage), findsNothing);
+    });
 
-    testWidgets(
-      'both sessions: active surface breaks the tie (member)',
-      (tester) async {
-        final messaging = _FakePushMessagingClient();
-        final service = PushNotificationService(messaging: messaging);
-        final container = ProviderContainer(
-          overrides: [
-            appSessionPreferenceProvider.overrideWithValue(
-              _FakeSessionPreference(AppSessionSurface.member),
-            ),
-            authProvider.overrideWith(
-              (ref) => AuthNotifier()
-                ..setAuth(
-                  token: 'staff-jwt',
-                  role: 'admin',
-                  assignedSalonIds: const [],
-                  permissions: const [],
-                ),
-            ),
-            memberAuthProvider.overrideWith(
-              (ref) => _FakeMemberAuthNotifier(ref, MemberSessionStatus.ready),
-            ),
-          ],
-        );
-        addTearDown(container.dispose);
-        await pumpApp(tester, container);
+    testWidgets('both sessions: active surface breaks the tie (member)', (
+      tester,
+    ) async {
+      final messaging = _FakePushMessagingClient();
+      final service = PushNotificationService(messaging: messaging);
+      final container = ProviderContainer(
+        overrides: [
+          appSessionPreferenceProvider.overrideWithValue(
+            _FakeSessionPreference(AppSessionSurface.member),
+          ),
+          authProvider.overrideWith(
+            (ref) => AuthNotifier()
+              ..setAuth(
+                token: 'staff-jwt',
+                role: 'admin',
+                assignedSalonIds: const [],
+                permissions: const [],
+              ),
+          ),
+          memberAuthProvider.overrideWith(
+            (ref) => _FakeMemberAuthNotifier(ref, MemberSessionStatus.ready),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await pumpApp(tester, container);
 
-        final coordinator = PushNotificationCoordinator(
-          container.read(refProvider),
-          service,
-        );
-        coordinator.start();
-        addTearDown(coordinator.dispose);
+      final coordinator = PushNotificationCoordinator(
+        container.read(refProvider),
+        service,
+      );
+      coordinator.start();
+      addTearDown(coordinator.dispose);
 
-        messaging.tapController.add(const RemoteMessage());
-        await tester.pumpAndSettle();
+      messaging.tapController.add(const RemoteMessage());
+      await tester.pumpAndSettle();
 
-        expect(find.byType(MemberNotificationsPage), findsOneWidget);
-        expect(find.byType(NotificationsPage), findsNothing);
-      },
-    );
+      expect(find.byType(MemberNotificationsPage), findsOneWidget);
+      expect(find.byType(NotificationsPage), findsNothing);
+    });
 
     testWidgets('both sessions: active surface breaks the tie (staff)', (
       tester,
@@ -362,36 +359,35 @@ void main() {
       expect(find.byType(MemberNotificationsPage), findsNothing);
     });
 
-    testWidgets(
-      'no authenticated session: tap is ignored (neutral fallback)',
-      (tester) async {
-        final messaging = _FakePushMessagingClient();
-        final service = PushNotificationService(messaging: messaging);
-        final container = ProviderContainer(
-          overrides: [
-            appSessionPreferenceProvider.overrideWithValue(
-              _FakeSessionPreference(AppSessionSurface.member),
-            ),
-          ],
-        );
-        addTearDown(container.dispose);
-        await pumpApp(tester, container);
+    testWidgets('no authenticated session: tap is ignored (neutral fallback)', (
+      tester,
+    ) async {
+      final messaging = _FakePushMessagingClient();
+      final service = PushNotificationService(messaging: messaging);
+      final container = ProviderContainer(
+        overrides: [
+          appSessionPreferenceProvider.overrideWithValue(
+            _FakeSessionPreference(AppSessionSurface.member),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await pumpApp(tester, container);
 
-        final coordinator = PushNotificationCoordinator(
-          container.read(refProvider),
-          service,
-        );
-        coordinator.start();
-        addTearDown(coordinator.dispose);
+      final coordinator = PushNotificationCoordinator(
+        container.read(refProvider),
+        service,
+      );
+      coordinator.start();
+      addTearDown(coordinator.dispose);
 
-        messaging.tapController.add(const RemoteMessage());
-        await tester.pumpAndSettle();
+      messaging.tapController.add(const RemoteMessage());
+      await tester.pumpAndSettle();
 
-        expect(find.byType(NotificationsPage), findsNothing);
-        expect(find.byType(MemberNotificationsPage), findsNothing);
-        expect(find.text('home'), findsOneWidget);
-      },
-    );
+      expect(find.byType(NotificationsPage), findsNothing);
+      expect(find.byType(MemberNotificationsPage), findsNothing);
+      expect(find.text('home'), findsOneWidget);
+    });
 
     testWidgets('repeated taps do not stack duplicate inbox pages', (
       tester,
@@ -667,37 +663,39 @@ void main() {
       expect(presenter.presented, isEmpty);
     });
 
-    test('each foreground message shows exactly one banner (no duplicates)',
-        () async {
-      final messaging = _FakePushMessagingClient();
-      final service = PushNotificationService(messaging: messaging);
-      final presenter = _FakeForegroundPresenter();
-      final coordinator = buildCoordinator(
-        buildContainer(),
-        service,
-        presenter,
-      );
-      coordinator.start();
+    test(
+      'each foreground message shows exactly one banner (no duplicates)',
+      () async {
+        final messaging = _FakePushMessagingClient();
+        final service = PushNotificationService(messaging: messaging);
+        final presenter = _FakeForegroundPresenter();
+        final coordinator = buildCoordinator(
+          buildContainer(),
+          service,
+          presenter,
+        );
+        coordinator.start();
 
-      messaging.messageController.add(
-        const RemoteMessage(
-          notification: RemoteNotification(title: 'One', body: 'First'),
-        ),
-      );
-      messaging.messageController.add(
-        const RemoteMessage(
-          notification: RemoteNotification(title: 'Two', body: 'Second'),
-        ),
-      );
-      await Future<void>.delayed(Duration.zero);
-      await Future<void>.delayed(Duration.zero);
+        messaging.messageController.add(
+          const RemoteMessage(
+            notification: RemoteNotification(title: 'One', body: 'First'),
+          ),
+        );
+        messaging.messageController.add(
+          const RemoteMessage(
+            notification: RemoteNotification(title: 'Two', body: 'Second'),
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
 
-      // One present() call per message: on iOS the presenter delegates to
-      // the system instead of showing a second local banner.
-      expect(presenter.presented, hasLength(2));
-      expect(presenter.presented[0].title, 'One');
-      expect(presenter.presented[1].title, 'Two');
-    });
+        // One present() call per message: on iOS the presenter delegates to
+        // the system instead of showing a second local banner.
+        expect(presenter.presented, hasLength(2));
+        expect(presenter.presented[0].title, 'One');
+        expect(presenter.presented[1].title, 'Two');
+      },
+    );
 
     testWidgets('foreground banner tap navigates to Notification Center', (
       tester,

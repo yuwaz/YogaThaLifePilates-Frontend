@@ -7,7 +7,9 @@ import 'reservation_form_dialog.dart';
 import 'reservation_detail_dialog.dart';
 import 'member_detail_page.dart';
 import '../providers/auth_provider.dart';
+import '../providers/studio_setup_progress_provider.dart';
 import '../utils/staff_access.dart';
+import '../widgets/setup_prerequisite_notice.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
@@ -1427,6 +1429,21 @@ class _ReservationsPageState extends ConsumerState<ReservationsPage> {
         : equipmentState.equipmentList
               .where((e) => e.salonId == _selectedSalonId)
               .toList();
+    // Server-side readiness (any usable equipment in any salon). When it is
+    // unavailable we fall back to the local lists and never block anything.
+    final reservationSetupReady =
+        ref
+            .watch(studioSetupProgressProvider)
+            .progress
+            ?.reservationSetupReady ==
+        true;
+    final salonMissing =
+        salons.isEmpty && !salonsState.isLoading && salonsState.error == null;
+    final equipmentMissing =
+        _selectedSalonId != null &&
+        equipmentList.isEmpty &&
+        !equipmentState.isLoading &&
+        !reservationSetupReady;
     // Build unique instructor IDs from members
     final instructorIds =
         membersState.members
@@ -1470,7 +1487,15 @@ class _ReservationsPageState extends ConsumerState<ReservationsPage> {
                   tooltip:
                       loc?.translate('addReservation') ?? 'Add Reservation',
                   onPressed: () async {
+                    if (salonMissing) {
+                      await showSetupPrerequisiteDialog(context, 'salons');
+                      return;
+                    }
                     if (_selectedSalonId == null) return;
+                    if (equipmentMissing) {
+                      await showSetupPrerequisiteDialog(context, 'equipment');
+                      return;
+                    }
                     final members = membersState.members;
                     print(
                       '[Reservation Add] Passing members to dialog: count = \\${members.length}',
@@ -1552,9 +1577,18 @@ class _ReservationsPageState extends ConsumerState<ReservationsPage> {
               )
             : salons.isEmpty
             ? Center(
-                child: Text(
-                  loc?.translate('noSalonFound') ?? 'Salon bulunamadı',
-                  style: AppTypography.body,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: salonMissing
+                        ? const SetupPrerequisiteNotice(requirement: 'salons')
+                        : Text(
+                            loc?.translate('noSalonFound') ??
+                                'Salon bulunamadı',
+                            style: AppTypography.body,
+                          ),
+                  ),
                 ),
               )
             : Column(
@@ -1790,6 +1824,20 @@ class _ReservationsPageState extends ConsumerState<ReservationsPage> {
                             child: Text(
                               loc?.translate('selectSalon') ?? 'Select salon',
                               style: AppTypography.body,
+                            ),
+                          )
+                        : equipmentMissing
+                        ? Center(
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.all(20),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 480,
+                                ),
+                                child: const SetupPrerequisiteNotice(
+                                  requirement: 'equipment',
+                                ),
+                              ),
                             ),
                           )
                         : (_viewMode == 'Daily'

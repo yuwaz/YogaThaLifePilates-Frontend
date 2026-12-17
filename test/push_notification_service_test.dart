@@ -312,7 +312,10 @@ void main() {
           owner: PushOwner.staff,
           authToken: 'staff-jwt',
         );
-        service.watchTokenRefresh(owner: PushOwner.staff, authToken: 'staff-jwt');
+        service.watchTokenRefresh(
+          owner: PushOwner.staff,
+          authToken: 'staff-jwt',
+        );
         await service.registerDevice(
           owner: PushOwner.member,
           authToken: 'member-jwt',
@@ -367,7 +370,10 @@ void main() {
           owner: PushOwner.staff,
           authToken: 'staff-jwt',
         );
-        service.watchTokenRefresh(owner: PushOwner.staff, authToken: 'staff-jwt');
+        service.watchTokenRefresh(
+          owner: PushOwner.staff,
+          authToken: 'staff-jwt',
+        );
 
         // Staff logs out: only the staff endpoint, only the staff token.
         await service.unregisterDevice(
@@ -405,7 +411,10 @@ void main() {
           owner: PushOwner.staff,
           authToken: 'staff-jwt',
         );
-        service.watchTokenRefresh(owner: PushOwner.staff, authToken: 'staff-jwt');
+        service.watchTokenRefresh(
+          owner: PushOwner.staff,
+          authToken: 'staff-jwt',
+        );
         await service.registerDevice(
           owner: PushOwner.member,
           authToken: 'member-jwt',
@@ -448,7 +457,10 @@ void main() {
         final RequestLog log = [];
         final service = buildService(messaging, log);
 
-        await service.registerDevice(owner: PushOwner.staff, authToken: 'jwt-1');
+        await service.registerDevice(
+          owner: PushOwner.staff,
+          authToken: 'jwt-1',
+        );
         // Simulate repeated login/restore cycles for the same owner.
         service.watchTokenRefresh(owner: PushOwner.staff, authToken: 'jwt-1');
         service.watchTokenRefresh(owner: PushOwner.staff, authToken: 'jwt-2');
@@ -478,7 +490,10 @@ void main() {
           owner: PushOwner.staff,
           authToken: 'staff-jwt',
         );
-        service.watchTokenRefresh(owner: PushOwner.staff, authToken: 'staff-jwt');
+        service.watchTokenRefresh(
+          owner: PushOwner.staff,
+          authToken: 'staff-jwt',
+        );
         await service.registerDevice(
           owner: PushOwner.member,
           authToken: 'member-jwt',
@@ -560,8 +575,7 @@ void main() {
         final deletes = log.where((r) => r.method == 'DELETE').toList();
         expect(deletes, hasLength(2));
         expect(
-          deletes
-              .where((r) => r.path == '/member/notifications/device'),
+          deletes.where((r) => r.path == '/member/notifications/device'),
           hasLength(1),
         );
         expect(deletes.last.path, '/settings/notifications/device');

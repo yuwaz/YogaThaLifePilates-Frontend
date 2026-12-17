@@ -128,10 +128,7 @@ void main() {
     });
 
     test('debt warning for positive balance', () {
-      expect(
-        deactivationBlockedWarningKey(50),
-        'memberDeactivateDebtWarning',
-      );
+      expect(deactivationBlockedWarningKey(50), 'memberDeactivateDebtWarning');
     });
 
     test('credit warning for negative balance', () {

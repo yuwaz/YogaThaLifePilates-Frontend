@@ -7,7 +7,9 @@ import '../models/salon.dart';
 import '../providers/equipment_provider.dart';
 import '../providers/member_types_provider.dart' as member_types;
 import '../providers/payment_methods_provider.dart' as payment_methods;
+import '../providers/auth_provider.dart';
 import '../providers/salons_provider.dart';
+import '../providers/secure_storage_service.dart';
 import '../providers/studio_onboarding_provider.dart';
 import '../widgets/logout_button.dart';
 import 'main_page.dart';
@@ -58,6 +60,14 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
 
   bool _creatingResource = false;
 
+  /// Onboarding PATCH is owner-only on the backend. Ownership comes from
+  /// /auth/me; while it cannot be verified we neither block nor assume.
+  _OwnershipCheck _ownership = _OwnershipCheck.pending;
+
+  /// Studio code of the current studio when resuming (not passed by the
+  /// registration flow), read from per-studio storage.
+  String? _resumedStudioCode;
+
   late final ProviderSubscription<StudioOnboardingState> _onboardingSub;
 
   @override
@@ -98,10 +108,50 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
   }
 
   Future<void> _bootstrap() async {
-    await ref.read(studioOnboardingProvider.notifier).fetchOnboardingStatus();
+    await Future.wait([
+      ref.read(studioOnboardingProvider.notifier).fetchOnboardingStatus(),
+      _verifyOwnership(),
+    ]);
     if (!mounted) return;
-    final step = ref.read(studioOnboardingProvider).onboardingStep;
-    await _refreshResourcesForStep(step);
+    final onboarding = ref.read(studioOnboardingProvider);
+    await _loadResumedStudioCode(onboarding.studioId);
+    if (!mounted) return;
+    await _refreshResourcesForStep(onboarding.onboardingStep);
+  }
+
+  Future<void> _verifyOwnership() async {
+    final auth = ref.read(authProvider.notifier);
+    // An already-confirmed owner flag is authoritative; otherwise re-check so
+    // a missing/stale flag is never read as "not the owner".
+    if (ref.read(authProvider).isStudioOwner) {
+      if (mounted) setState(() => _ownership = _OwnershipCheck.confirmed);
+      return;
+    }
+    final result = await auth.refreshProfileFromServer();
+    if (!mounted) return;
+    setState(() {
+      switch (result) {
+        case StaffProfileRefreshResult.applied:
+          _ownership = ref.read(authProvider).isStudioOwner
+              ? _OwnershipCheck.confirmed
+              : _OwnershipCheck.denied;
+          break;
+        case StaffProfileRefreshResult.skipped:
+        case StaffProfileRefreshResult.unauthorized:
+        case StaffProfileRefreshResult.unavailable:
+          _ownership = _OwnershipCheck.unavailable;
+          break;
+      }
+    });
+  }
+
+  Future<void> _loadResumedStudioCode(int? studioId) async {
+    final hasCodeFromRegistration =
+        widget.studioCode != null && widget.studioCode!.trim().isNotEmpty;
+    if (hasCodeFromRegistration || studioId == null) return;
+    final code = await SecureStorageService().getStudioCodeForStudio(studioId);
+    if (!mounted || code == null) return;
+    setState(() => _resumedStudioCode = code);
   }
 
   Future<void> _refreshResourcesForStep(String step) async {
@@ -167,10 +217,29 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
           latestState.onboardingStep == 'completed') {
         if (!mounted) return;
         Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const MainPage()),
+          MaterialPageRoute(
+            settings: const RouteSettings(name: MainPage.routeName),
+            builder: (_) => const MainPage(),
+          ),
           (route) => false,
         );
       }
+      return;
+    }
+
+    if (result.ownerRequired) {
+      if (!mounted) return;
+      // The server is authoritative: switch to the owner-required view and
+      // explain with the localized owner-required reason.
+      setState(() => _ownership = _OwnershipCheck.denied);
+      _showError(
+        context,
+        actionFailureMessage(
+          context,
+          ActionFeedback.onboardingSetup,
+          result.userMessage,
+        ),
+      );
       return;
     }
 
@@ -208,11 +277,12 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
     setState(() => _creatingResource = true);
     final notifier = ref.read(salonsProvider.notifier);
     await notifier.addSalon(Salon(id: 0, name: name, type: _salonType));
+    // Read the create error before the refetch clears provider error state.
+    final err = ref.read(salonsProvider).error;
     await notifier.fetchSalons();
     if (!mounted) return;
     setState(() => _creatingResource = false);
 
-    final err = ref.read(salonsProvider).error;
     if (err != null && err.trim().isNotEmpty) {
       _showError(
         context,
@@ -237,9 +307,16 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
 
     double fee = 0;
     if (_memberTypeCardBased) {
-      final parsed = double.tryParse(_memberTypeCardFeeController.text.trim());
-      if (parsed == null || parsed < 0) {
-        _showError(context, _tr(context, 'required', 'Required'));
+      final parsed = parseCardUsageFee(_memberTypeCardFeeController.text);
+      if (parsed == null) {
+        _showError(
+          context,
+          _tr(
+            context,
+            'invalidCardFee',
+            'Enter a valid, non-negative card usage fee.',
+          ),
+        );
         return;
       }
       fee = parsed;
@@ -291,11 +368,11 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
     await notifier.addPaymentMethod(
       payment_methods.PaymentMethod(id: '', name: name),
     );
+    final err = ref.read(payment_methods.paymentMethodsProvider).error;
     await notifier.fetchPaymentMethods();
     if (!mounted) return;
     setState(() => _creatingResource = false);
 
-    final err = ref.read(payment_methods.paymentMethodsProvider).error;
     if (err != null && err.trim().isNotEmpty) {
       _showError(
         context,
@@ -344,11 +421,11 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
         salonId: _equipmentSalonId!,
       ),
     );
+    final err = ref.read(equipmentProvider).error;
     await notifier.fetchEquipment();
     if (!mounted) return;
     setState(() => _creatingResource = false);
 
-    final err = ref.read(equipmentProvider).error;
     if (err != null && err.trim().isNotEmpty) {
       _showError(
         context,
@@ -378,7 +455,7 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
     ];
 
     final labels = <String, String>{
-      'studio': 'Studio',
+      'studio': _tr(context, 'studioSetup', 'Studio'),
       'salon': _tr(context, 'salonSetup', 'Salon'),
       'member_types': _tr(context, 'memberTypeSetup', 'Member Types'),
       'payment_methods': _tr(context, 'paymentMethodSetup', 'Payment Methods'),
@@ -431,8 +508,10 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
   Widget _buildStudioStep(BuildContext context, bool busy) {
     final hasStudioName =
         widget.studioName != null && widget.studioName!.trim().isNotEmpty;
-    final hasStudioCode =
-        widget.studioCode != null && widget.studioCode!.trim().isNotEmpty;
+    final studioCode = (widget.studioCode?.trim().isNotEmpty ?? false)
+        ? widget.studioCode!.trim()
+        : _resumedStudioCode;
+    final hasStudioCode = studioCode != null && studioCode.isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -441,6 +520,24 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
           Text(widget.studioName!.trim(), style: AppTypography.sectionTitle),
           const SizedBox(height: 14),
         ],
+        Text(
+          _tr(
+            context,
+            'onboardingWelcomeIntro',
+            "Welcome! In a few short steps you'll set up what your studio needs to take reservations: a salon, member types, payment methods and equipment.",
+          ),
+          style: AppTypography.body,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _tr(
+            context,
+            'onboardingStepsHint',
+            'Each step needs at least one record. Nothing is created automatically; you add what fits your studio.',
+          ),
+          style: AppTypography.caption,
+        ),
+        const SizedBox(height: 14),
         if (hasStudioCode) ...[
           Text(
             _tr(context, 'yourStudioCode', 'Your Studio Code'),
@@ -448,7 +545,8 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
           ),
           const SizedBox(height: 6),
           SelectableText(
-            widget.studioCode!.trim(),
+            key: const ValueKey('onboardingStudioCode'),
+            studioCode,
             style: AppTypography.numericKpi,
           ),
           const SizedBox(height: 10),
@@ -475,13 +573,6 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
           ),
           const SizedBox(height: 16),
         ],
-        if (!hasStudioName && !hasStudioCode) ...[
-          Text(
-            _tr(context, 'continueSetup', 'Continue Setup'),
-            style: AppTypography.cardTitle,
-          ),
-          const SizedBox(height: 14),
-        ],
         const SizedBox(height: 20),
         ElevatedButton(
           style: AppButtonStyles.primary.copyWith(
@@ -506,22 +597,56 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
     required String requirementKey,
     required String requirementFallback,
     required int count,
+    String? guideKey,
+    String? guideFallback,
+    String? exampleKey,
+    String? exampleFallback,
   }) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: satisfied ? AppDesignTokens.success : AppDesignTokens.warning,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        satisfied
-            ? '${_tr(context, 'setupComplete', 'Setup complete')}: $count'
-            : _tr(context, requirementKey, requirementFallback),
-        style: AppTypography.bodyStrong.copyWith(
-          color: AppDesignTokens.primaryActionForeground,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: satisfied
+                ? AppDesignTokens.success
+                : AppDesignTokens.warning,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            satisfied
+                ? '${_tr(context, 'setupComplete', 'Setup complete')}: $count'
+                : _tr(context, requirementKey, requirementFallback),
+            style: AppTypography.bodyStrong.copyWith(
+              color: AppDesignTokens.primaryActionForeground,
+            ),
+          ),
         ),
-      ),
+        if (guideKey != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            _tr(context, guideKey, guideFallback ?? ''),
+            style: AppTypography.body,
+          ),
+        ],
+        if (exampleKey != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            _tr(context, exampleKey, exampleFallback ?? ''),
+            style: AppTypography.caption,
+          ),
+        ],
+        const SizedBox(height: 4),
+        Text(
+          _tr(
+            context,
+            'editLaterInSettings',
+            'You can edit or add more later from Settings.',
+          ),
+          style: AppTypography.caption,
+        ),
+      ],
     );
   }
 
@@ -543,6 +668,12 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
           requirementKey: 'atLeastOneSalon',
           requirementFallback: 'Create at least one salon.',
           count: salonsState.salons.length,
+          guideKey: 'salonStepGuide',
+          guideFallback:
+              'A salon is a room or hall where classes take place. Its type decides which equipment it can hold.',
+          exampleKey: 'salonStepExample',
+          exampleFallback:
+              'Example: "Main Hall" (Pilates) or "Studio B" (Yoga).',
         ),
         const SizedBox(height: 12),
         TextFormField(
@@ -630,6 +761,12 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
           requirementKey: 'atLeastOneMemberType',
           requirementFallback: 'Create at least one member type.',
           count: memberTypeState.memberTypes.length,
+          guideKey: 'memberTypeStepGuide',
+          guideFallback:
+              'Member types group your members for pricing and reports. Card-based types are charged per visit.',
+          exampleKey: 'memberTypeStepExample',
+          exampleFallback:
+              'Example: "Group", "Private" or "Drop-in Card" with a per-visit fee.',
         ),
         const SizedBox(height: 12),
         TextFormField(
@@ -760,6 +897,11 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
           requirementKey: 'atLeastOnePaymentMethod',
           requirementFallback: 'Create at least one payment method.',
           count: methodsState.paymentMethods.length,
+          guideKey: 'paymentMethodStepGuide',
+          guideFallback:
+              'Payment methods are the ways members pay; they appear when you record a payment.',
+          exampleKey: 'paymentMethodStepExample',
+          exampleFallback: 'Example: "Cash", "Credit Card", "Bank Transfer".',
         ),
         const SizedBox(height: 12),
         TextFormField(
@@ -831,6 +973,11 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
           requirementKey: 'atLeastOneEquipment',
           requirementFallback: 'Create at least one equipment record.',
           count: equipmentState.equipmentList.length,
+          guideKey: 'equipmentStepGuide',
+          guideFallback:
+              'Equipment are the bookable spots in a salon: reformers in Pilates salons, mats in Yoga salons. Each reservation takes one.',
+          exampleKey: 'equipmentStepExample',
+          exampleFallback: 'Example: "Reformer 1", "Reformer 2" or "Mat 1".',
         ),
         const SizedBox(height: 12),
         if (!canCreate)
@@ -957,7 +1104,7 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
                 _tr(
                   context,
                   'addLaterFromSettings',
-                  'Yonetici hesabiniz hazir. Egitmenleri simdi veya daha sonra Ayarlar bolumunden ekleyebilirsiniz.',
+                  'You can add instructors now or later from Settings.',
                 ),
                 style: AppTypography.body.copyWith(
                   color: AppDesignTokens.primaryActionForeground,
@@ -965,6 +1112,15 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          _tr(
+            context,
+            'additionalInstructorsOptional',
+            'Adding other instructors is optional; you can teach with the owner account.',
+          ),
+          style: AppTypography.caption,
         ),
         const SizedBox(height: 16),
         ElevatedButton(
@@ -999,12 +1155,62 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
           ),
           onPressed: () {
             Navigator.of(context).pushAndRemoveUntil(
-              MaterialPageRoute(builder: (_) => const MainPage()),
+              MaterialPageRoute(
+                settings: const RouteSettings(name: MainPage.routeName),
+                builder: (_) => const MainPage(),
+              ),
               (route) => false,
             );
           },
-          child: Text(_tr(context, 'continueSetup', 'Continue Setup')),
+          child: Text(_tr(context, 'goToDashboard', 'Go to Dashboard')),
         ),
+      ],
+    );
+  }
+
+  /// Non-owner (server-confirmed) or unverifiable ownership views.
+  Widget _buildOwnershipGateCard(BuildContext context) {
+    final denied = _ownership == _OwnershipCheck.denied;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          denied
+              ? _tr(
+                  context,
+                  'ownerRequiredForSetupTitle',
+                  'Setup is reserved for the studio owner',
+                )
+              : _tr(context, 'retry', 'Retry'),
+          style: AppTypography.sectionTitle,
+        ),
+        const SizedBox(height: 10),
+        Text(
+          denied
+              ? _tr(
+                  context,
+                  'ownerRequiredForSetupBody',
+                  'Only the studio owner can complete the initial setup. Please ask the owner to finish it, then sign in again.',
+                )
+              : _tr(
+                  context,
+                  'ownershipCheckUnavailable',
+                  'We could not verify owner access right now. Check your connection and try again.',
+                ),
+          style: AppTypography.body,
+        ),
+        if (!denied) ...[
+          const SizedBox(height: 14),
+          ElevatedButton(
+            key: const ValueKey('ownershipRetryButton'),
+            style: AppButtonStyles.secondary,
+            onPressed: () {
+              setState(() => _ownership = _OwnershipCheck.pending);
+              _verifyOwnership();
+            },
+            child: Text(_tr(context, 'retry', 'Retry')),
+          ),
+        ],
       ],
     );
   }
@@ -1014,6 +1220,25 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
     StudioOnboardingState onboardingState,
   ) {
     final step = onboardingState.onboardingStep;
+
+    // Completed studios may always proceed to the dashboard; every other
+    // step mutates onboarding and is owner-only on the backend.
+    if (step != 'completed') {
+      switch (_ownership) {
+        case _OwnershipCheck.pending:
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          );
+        case _OwnershipCheck.denied:
+        case _OwnershipCheck.unavailable:
+          return _buildOwnershipGateCard(context);
+        case _OwnershipCheck.confirmed:
+          break;
+      }
+    }
 
     switch (step) {
       case 'studio':
@@ -1044,133 +1269,155 @@ class _StudioOnboardingPageState extends ConsumerState<StudioOnboardingPage> {
         onboardingState.error!.trim().isNotEmpty &&
         onboardingState.studioId == null;
 
-    return Scaffold(
-      backgroundColor: AppDesignTokens.backgroundPrimary,
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        title: Text(
-          _tr(context, 'setupYourStudio', 'Setup your studio'),
-          style: AppTypography.sectionTitle,
+    // System back must not drop an authenticated user onto the
+    // registration/login route; Logout in the app bar is the way out.
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        backgroundColor: AppDesignTokens.backgroundPrimary,
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          title: Text(
+            _tr(context, 'setupYourStudio', 'Setup your studio'),
+            style: AppTypography.sectionTitle,
+          ),
+          actions: const [LogoutButton()],
+          backgroundColor: AppDesignTokens.surface,
+          foregroundColor: AppDesignTokens.textPrimary,
+          iconTheme: const IconThemeData(color: AppDesignTokens.textPrimary),
+          elevation: 0,
         ),
-        actions: const [LogoutButton()],
-        backgroundColor: AppDesignTokens.surface,
-        foregroundColor: AppDesignTokens.textPrimary,
-        iconTheme: const IconThemeData(color: AppDesignTokens.textPrimary),
-        elevation: 0,
-      ),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final contentMaxWidth = constraints.maxWidth >= 700 ? 640.0 : 560.0;
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final contentMaxWidth = constraints.maxWidth >= 700
+                  ? 640.0
+                  : 560.0;
 
-            if (onboardingState.loading && onboardingState.studioId == null) {
-              return const Center(
-                child: CircularProgressIndicator(
-                  color: AppDesignTokens.primaryAction,
-                ),
-              );
-            }
-
-            if (firstLoadFailed) {
-              return Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(20),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: contentMaxWidth),
-                    child: Container(
-                      padding: const EdgeInsets.all(18),
-                      decoration: BoxDecoration(
-                        color: AppDesignTokens.surface,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppDesignTokens.border),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            onboardingState.error!,
-                            style: const TextStyle(color: Colors.red),
-                          ),
-                          const SizedBox(height: 12),
-                          ElevatedButton(
-                            style: AppButtonStyles.secondary,
-                            onPressed: () => _bootstrap(),
-                            child: Text(_tr(context, 'retry', 'Retry')),
-                          ),
-                        ],
-                      ),
-                    ),
+              if (onboardingState.loading && onboardingState.studioId == null) {
+                return const Center(
+                  child: CircularProgressIndicator(
+                    color: AppDesignTokens.primaryAction,
                   ),
-                ),
-              );
-            }
+                );
+              }
 
-            return Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 24,
-                ),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: contentMaxWidth),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(16),
+              if (firstLoadFailed) {
+                return Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(20),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: contentMaxWidth),
+                      child: Container(
+                        padding: const EdgeInsets.all(18),
                         decoration: BoxDecoration(
                           color: AppDesignTokens.surface,
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: AppDesignTokens.border),
                         ),
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Text(
-                              _tr(context, 'setupProgress', 'Setup progress'),
-                              style: AppTypography.cardTitle,
+                              onboardingState.error!,
+                              style: const TextStyle(color: Colors.red),
                             ),
-                            const SizedBox(height: 10),
-                            _buildProgress(onboardingState, context),
+                            const SizedBox(height: 12),
+                            ElevatedButton(
+                              style: AppButtonStyles.secondary,
+                              onPressed: () => _bootstrap(),
+                              child: Text(_tr(context, 'retry', 'Retry')),
+                            ),
                           ],
                         ),
                       ),
-                      if (onboardingState.error != null &&
-                          onboardingState.error!.trim().isNotEmpty) ...[
-                        const SizedBox(height: 12),
+                    ),
+                  ),
+                );
+              }
+
+              return Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 24,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: contentMaxWidth),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
                         Container(
-                          padding: const EdgeInsets.all(12),
+                          padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color: AppDesignTokens.backgroundSecondary,
+                            color: AppDesignTokens.surface,
                             borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: AppDesignTokens.error),
+                            border: Border.all(color: AppDesignTokens.border),
                           ),
-                          child: Text(
-                            onboardingState.error!,
-                            style: AppTypography.body.copyWith(
-                              color: AppDesignTokens.error,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _tr(context, 'setupProgress', 'Setup progress'),
+                                style: AppTypography.cardTitle,
+                              ),
+                              const SizedBox(height: 10),
+                              _buildProgress(onboardingState, context),
+                            ],
+                          ),
+                        ),
+                        if (onboardingState.error != null &&
+                            onboardingState.error!.trim().isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: AppDesignTokens.backgroundSecondary,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: AppDesignTokens.error),
                             ),
+                            child: Text(
+                              onboardingState.error!,
+                              style: AppTypography.body.copyWith(
+                                color: AppDesignTokens.error,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppDesignTokens.surface,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: AppDesignTokens.border),
+                          ),
+                          child: _buildCurrentStepCard(
+                            context,
+                            onboardingState,
                           ),
                         ),
                       ],
-                      const SizedBox(height: 14),
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: AppDesignTokens.surface,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: AppDesignTokens.border),
-                        ),
-                        child: _buildCurrentStepCard(context, onboardingState),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
   }
+}
+
+enum _OwnershipCheck { pending, confirmed, denied, unavailable }
+
+/// Parses a card usage fee typed with either `.` or `,` as the decimal
+/// separator. Returns null unless the value is a finite, non-negative number.
+double? parseCardUsageFee(String raw) {
+  final normalized = raw.trim().replaceAll(',', '.');
+  if (normalized.isEmpty) return null;
+  final parsed = double.tryParse(normalized);
+  if (parsed == null || !parsed.isFinite || parsed < 0) return null;
+  return parsed;
 }

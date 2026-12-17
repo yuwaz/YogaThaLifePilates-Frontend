@@ -4,6 +4,12 @@ import '../models/subscription_enforcement_signal.dart';
 import '../models/subscription_status.dart';
 import '../providers/auth_provider.dart';
 import '../providers/main_navigation_provider.dart';
+import '../providers/guided_tour_provider.dart';
+import '../providers/secure_storage_service.dart';
+import '../providers/studio_setup_progress_provider.dart';
+import '../widgets/guided_tour_overlay.dart';
+import '../widgets/guided_tour_target.dart';
+import '../widgets/setup_progress_banner.dart';
 import '../providers/subscription_enforcement_provider.dart';
 import '../providers/subscription_status_provider.dart';
 import 'members_page.dart';
@@ -14,17 +20,183 @@ import 'reports_page.dart';
 import 'settings_page.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/subscription_settings_section.dart';
+import '../models/studio_setup_progress.dart';
 import '../theme/app_design_tokens.dart';
 
 class MainPage extends ConsumerStatefulWidget {
+  /// Route name used when MainPage is pushed (login, registration), so
+  /// callers can pop back to the shell that hosts the guided tour without
+  /// assuming it is the first route (EntryPage usually is).
+  static const routeName = '/main';
+
+  /// Route hosting the main shell: the named route when present, otherwise
+  /// the first route (MainPage as `home`).
+  static bool isHostRoute(Route<dynamic> route) =>
+      route.settings.name == routeName || route.isFirst;
+
   const MainPage({super.key});
 
   @override
   ConsumerState<MainPage> createState() => _MainPageState();
 }
 
-class _MainPageState extends ConsumerState<MainPage> {
+class _MainPageState extends ConsumerState<MainPage>
+    with WidgetsBindingObserver {
   int _selectedIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Informational only: never gates access, failures are tolerated.
+    // Cached for dispose(), where neither `ref` nor ancestor lookups are
+    // allowed.
+    _tour = ref.read(guidedTourControllerProvider.notifier);
+    _continueAction = ref.read(setupContinueActionProvider.notifier);
+    // Resume unfinished setup automatically once everything it depends on is
+    // ready: verified ownership and loaded progress. Targets are mounted by
+    // then (first frame of MainPage). Ownership may be confirmed after the
+    // first frame when the profile refresh lands late.
+    _autoStartSub = ref.listenManual<StudioSetupProgressState>(
+      studioSetupProgressProvider,
+      (_, _) => _maybeAutoStartTour(),
+    );
+    _ownerSub = ref.listenManual<bool>(
+      authProvider.select((auth) => auth.isStudioOwner),
+      (_, _) => _maybeAutoStartTour(),
+    );
+    // A transient failure at entry (timeout, 5xx, offline) must not hide the
+    // banner for the whole session: retry on the next tab change. No polling.
+    _tabSub = ref.listenManual<String?>(activeMainTabProvider, (_, _) {
+      if (ref.read(studioSetupProgressProvider).status ==
+          StudioSetupProgressStatus.unavailable) {
+        ref.read(studioSetupProgressProvider.notifier).requestRefresh();
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(studioSetupProgressProvider.notifier).fetch();
+      // "Continue setup" starts the guided tour (first target: Settings).
+      _continueAction.state = _startSetupTour;
+      _maybeAutoStartTour();
+    });
+  }
+
+  late final ProviderSubscription<StudioSetupProgressState> _autoStartSub;
+  late final ProviderSubscription<bool> _ownerSub;
+  late final ProviderSubscription<String?> _tabSub;
+  bool _autoStartChecking = false;
+
+  Future<void> _maybeAutoStartTour() async {
+    if (_autoStartChecking || !mounted) return;
+    final auth = ref.read(authProvider);
+    final progressState = ref.read(studioSetupProgressProvider);
+    final scope = guidedTourScopeOf(auth);
+    // Cheap gates before touching storage. A non-owner result is not final:
+    // ownership can still be confirmed by a late profile refresh.
+    if (scope == null || !progressState.hasProgress || !auth.isStudioOwner) {
+      return;
+    }
+    if (ref.read(guidedTourAutoStartedSessionProvider) ==
+        auth.sessionGeneration) {
+      return;
+    }
+    _autoStartChecking = true;
+    try {
+      final dismissed = await ref
+          .read(secureStorageServiceProvider)
+          .isGuidedTourDismissed(scope.studioId, scope.userId);
+      if (!mounted) return;
+      // Re-read: the session or progress may have changed while awaiting.
+      final currentAuth = ref.read(authProvider);
+      final currentProgress = ref.read(studioSetupProgressProvider);
+      if (currentAuth.sessionGeneration != auth.sessionGeneration) return;
+      final shouldStart = shouldAutoStartGuidedTour(
+        auth: currentAuth,
+        progress: currentProgress,
+        tourActive: ref.read(guidedTourControllerProvider).isActive,
+        autoStartedThisSession:
+            ref.read(guidedTourAutoStartedSessionProvider) ==
+            currentAuth.sessionGeneration,
+        dismissed: dismissed,
+      );
+      // One evaluation per session: a skipped, completed, legacy or already
+      // running tour is never re-checked until the next login/restart.
+      ref.read(guidedTourAutoStartedSessionProvider.notifier).state =
+          currentAuth.sessionGeneration;
+      if (!shouldStart) return;
+      _startSetupTour(
+        currentProgress.progress!,
+        currentProgress.progress!.nextMissingRequirement,
+      );
+    } finally {
+      _autoStartChecking = false;
+    }
+  }
+
+  late final GuidedTourController _tour;
+  late final StateController<SetupContinueAction?> _continueAction;
+
+  void _startSetupTour(StudioSetupProgress progress, String? next) {
+    // Always resume from the first missing requirement of the current
+    // server progress, regardless of what the caller suggests.
+    _tour.startSetupTour(
+      progress: progress,
+      nextRequirement: progress.nextMissingRequirement ?? next,
+    );
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _autoStartSub.close();
+    _ownerSub.close();
+    _tabSub.close();
+    // Providers must not be modified during dispose (may run mid-build);
+    // defer the cleanup to the next microtask and guard against a container
+    // that was torn down together with this page.
+    final tour = _tour;
+    final continueAction = _continueAction;
+    final startAction = _startSetupTour;
+    Future.microtask(() {
+      if (continueAction.mounted &&
+          identical(continueAction.state, startAction)) {
+        continueAction.state = null;
+      }
+      if (tour.mounted) tour.stop();
+    });
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Setup may have progressed elsewhere; one refresh on resume, no polling.
+    if (state == AppLifecycleState.resumed) {
+      ref.read(studioSetupProgressProvider.notifier).requestRefresh();
+    }
+  }
+
+  /// "Continue setup": hand off to the registered guided-tour action when
+  /// present; otherwise fall back to the Settings tab where setup records
+  /// are created. Never opens the legacy wizard.
+  void _continueSetup(
+    StudioSetupProgress progress,
+    String? nextRequirement,
+    List<_NavItem> navItems,
+  ) {
+    final action = ref.read(setupContinueActionProvider);
+    if (action != null) {
+      action(progress, nextRequirement);
+      return;
+    }
+    final settingsIndex = navItems.indexWhere(
+      (item) => item.permissionKey == 'settings',
+    );
+    if (settingsIndex >= 0 && settingsIndex != _selectedIndex) {
+      setState(() => _selectedIndex = settingsIndex);
+    }
+  }
+
   late String _role;
   late String _token;
   late List<int> _assignedSalonIds;
@@ -151,12 +323,26 @@ class _MainPageState extends ConsumerState<MainPage> {
       );
     }
 
+    final banner = SetupProgressBanner(
+      onContinue: (progress, next) => _continueSetup(progress, next, navItems),
+    );
+
     // 1 nav item: show only that page, no BottomNavigationBar
     if (navItems.length == 1) {
       _publishActiveTab(navItems[0].permissionKey);
-      return Scaffold(
-        backgroundColor: AppDesignTokens.backgroundPrimary,
-        body: navItems[0].page,
+      return Stack(
+        children: [
+          Scaffold(
+            backgroundColor: AppDesignTokens.backgroundPrimary,
+            body: Column(
+              children: [
+                banner,
+                Expanded(child: navItems[0].page),
+              ],
+            ),
+          ),
+          const GuidedTourOverlay(),
+        ],
       );
     }
 
@@ -165,32 +351,55 @@ class _MainPageState extends ConsumerState<MainPage> {
     _publishActiveTab(selectedItem.permissionKey);
     final hideBottomNavigation =
         isLandscape && selectedItem.permissionKey == 'reservations';
-    return Scaffold(
-      backgroundColor: AppDesignTokens.backgroundPrimary,
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: navItems.map((item) => item.page).toList(),
-      ),
-      bottomNavigationBar: (hideBottomNavigation || keyboardVisible)
-          ? null
-          : BottomNavigationBar(
-              backgroundColor: AppDesignTokens.surface,
-              selectedItemColor: AppDesignTokens.selectedForeground,
-              unselectedItemColor: AppDesignTokens.textMuted,
-              type: BottomNavigationBarType.fixed,
-              selectedFontSize: 11,
-              unselectedFontSize: 10,
-              currentIndex: _selectedIndex,
-              onTap: (index) => setState(() => _selectedIndex = index),
-              items: navItems
-                  .map(
-                    (item) => BottomNavigationBarItem(
-                      icon: Icon(item.icon),
-                      label: item.label,
-                    ),
-                  )
-                  .toList(),
-            ),
+    return Stack(
+      children: [
+        Scaffold(
+          backgroundColor: AppDesignTokens.backgroundPrimary,
+          body: Column(
+            children: [
+              banner,
+              Expanded(
+                child: IndexedStack(
+                  index: _selectedIndex,
+                  children: navItems.map((item) => item.page).toList(),
+                ),
+              ),
+            ],
+          ),
+          bottomNavigationBar: (hideBottomNavigation || keyboardVisible)
+              ? null
+              : BottomNavigationBar(
+                  backgroundColor: AppDesignTokens.surface,
+                  selectedItemColor: AppDesignTokens.selectedForeground,
+                  unselectedItemColor: AppDesignTokens.textMuted,
+                  type: BottomNavigationBarType.fixed,
+                  selectedFontSize: 11,
+                  unselectedFontSize: 10,
+                  currentIndex: _selectedIndex,
+                  onTap: (index) {
+                    setState(() => _selectedIndex = index);
+                    // Original tab behaviour first; the tour merely observes.
+                    ref
+                        .read(guidedTourControllerProvider.notifier)
+                        .notifyTargetActivated(
+                          GuidedTourTargets.tab(navItems[index].permissionKey),
+                        );
+                  },
+                  items: navItems
+                      .map(
+                        (item) => BottomNavigationBarItem(
+                          icon: GuidedTourTarget(
+                            id: GuidedTourTargets.tab(item.permissionKey),
+                            child: Icon(item.icon),
+                          ),
+                          label: item.label,
+                        ),
+                      )
+                      .toList(),
+                ),
+        ),
+        const GuidedTourOverlay(),
+      ],
     );
   }
 }

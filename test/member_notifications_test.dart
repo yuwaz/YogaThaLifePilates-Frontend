@@ -310,9 +310,7 @@ void main() {
       tester,
     ) async {
       final api = _FakeMemberApiService();
-      api.inboxPages[0] = [
-        notifJson(2, readAt: '2026-10-30T09:00:00.000Z'),
-      ];
+      api.inboxPages[0] = [notifJson(2, readAt: '2026-10-30T09:00:00.000Z')];
       api.total = 1;
       api.unreadCount = 0;
 
@@ -406,9 +404,7 @@ void main() {
         api.unreadCount = 1;
 
         // No memberAuthProvider override: signed-out, no studio context.
-        await tester.pumpWidget(
-          harness(const MemberNotificationsPage(), api),
-        );
+        await tester.pumpWidget(harness(const MemberNotificationsPage(), api));
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('Notification 1'));

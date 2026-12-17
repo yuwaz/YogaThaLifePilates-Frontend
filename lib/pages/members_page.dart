@@ -16,6 +16,7 @@ import '../providers/member_types_provider.dart';
 import '../providers/lesson_packages_provider.dart';
 import '../utils/action_feedback.dart';
 import '../widgets/notification_bell_button.dart';
+import '../widgets/setup_prerequisite_notice.dart';
 import 'member_detail_page.dart';
 import 'member_edit_dialog.dart';
 
@@ -1002,6 +1003,23 @@ class _MembersPageState extends ConsumerState<MembersPage> {
                                                       .notifier,
                                                 )
                                                 .fetchLessonPackages();
+                                            if (!context.mounted) return;
+                                            final packagesState = ref.read(
+                                              lessonPackagesProvider,
+                                            );
+                                            if (packagesState
+                                                    .lessonPackages
+                                                    .isEmpty &&
+                                                !packagesState.isLoading) {
+                                              // No package to assign: guide
+                                              // to setup instead of opening
+                                              // an empty form.
+                                              await showSetupPrerequisiteDialog(
+                                                context,
+                                                'lessonPackages',
+                                              );
+                                              return;
+                                            }
                                             String? selectedPackageId;
                                             String? errorText;
                                             String discountType = 'none';

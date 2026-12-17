@@ -10,7 +10,8 @@ import '../l10n/app_localizations.dart';
 import '../providers/auth_provider.dart';
 import '../providers/secure_storage_service.dart';
 import 'entry_page.dart' show EntryPage;
-import 'studio_onboarding_page.dart';
+import 'main_page.dart';
+import '../utils/app_bootstrap.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/dismiss_keyboard.dart';
 
@@ -308,14 +309,19 @@ class _StudioRegistrationPageState
       final assignedSalonIds = _parseAssignedSalonIds(user['assignedSalonIds']);
       final permissions = _parsePermissions(user['permissions']);
       final generatedStudioCode = studio['studioCode']?.toString() ?? '';
-      final generatedStudioName = studio['name']?.toString() ?? studioName;
-      final trialEndsAt = studio['trialEndsAt']?.toString();
 
       final storage = ref.read(secureStorageProvider);
       await storage.saveAuthData(token, role, assignedSalonIds);
       await storage.savePermissions(permissions);
       if (generatedStudioCode.trim().isNotEmpty) {
         await storage.saveLastStudioCode(generatedStudioCode.trim());
+        final studioId = studio['id'];
+        if (studioId is num) {
+          await storage.saveStudioCodeForStudio(
+            studioId.toInt(),
+            generatedStudioCode.trim(),
+          );
+        }
       }
 
       ref
@@ -331,13 +337,20 @@ class _StudioRegistrationPageState
       await ref.read(authProvider.notifier).refreshProfileFromServer();
 
       if (!mounted) return;
+      // Brand-new studio: MainPage auto-starts the guided tour once it is
+      // ready (owner verified, progress loaded, targets mounted) — the same
+      // resume logic that applies to every later login until it is skipped.
+      // Guided Onboarding V2: the sequential wizard is no longer a gate; new
+      // studios land on the dashboard and are guided contextually.
+      unawaited(() async {
+        try {
+          await preloadEssentialProviders(ref, token);
+        } catch (_) {}
+      }());
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(
-          builder: (_) => StudioOnboardingPage(
-            studioName: generatedStudioName,
-            studioCode: generatedStudioCode,
-            trialEndsAt: trialEndsAt,
-          ),
+          settings: const RouteSettings(name: MainPage.routeName),
+          builder: (_) => const MainPage(),
         ),
         (route) => false,
       );

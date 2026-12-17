@@ -304,7 +304,9 @@ void main() {
       expect(putBody['packageAlertsEnabled'], isTrue);
       expect(
         putBody.keys.toSet(),
-        StudioNotificationSettings.fromJson(settingsJson()).toJson().keys.toSet(),
+        StudioNotificationSettings.fromJson(
+          settingsJson(),
+        ).toJson().keys.toSet(),
       );
     });
 

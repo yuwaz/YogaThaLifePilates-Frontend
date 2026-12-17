@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'subscription_enforcement_provider.dart';
+import 'studio_setup_progress_provider.dart';
 
 class PaymentMethod {
   final String id;
@@ -81,6 +82,8 @@ class PaymentMethodsProvider extends StateNotifier<PaymentMethodsState> {
     clearSubscriptionEnforcementSignal(_ref.read);
   }
 
+  void _markSetupProgressStale() => markSetupProgressStale(_ref.read);
+
   Future<void> fetchPaymentMethods() async {
     state = state.copyWith(isLoading: true, error: null);
     try {
@@ -123,6 +126,7 @@ class PaymentMethodsProvider extends StateNotifier<PaymentMethodsState> {
       );
       if (response.statusCode == 201) {
         _clearSignal();
+        _markSetupProgressStale();
         fetchPaymentMethods();
       } else {
         _reportSignal(response);
@@ -155,6 +159,7 @@ class PaymentMethodsProvider extends StateNotifier<PaymentMethodsState> {
       );
       if (response.statusCode == 200) {
         _clearSignal();
+        _markSetupProgressStale();
         fetchPaymentMethods();
       } else {
         _reportSignal(response);
@@ -188,6 +193,7 @@ class PaymentMethodsProvider extends StateNotifier<PaymentMethodsState> {
         );
       }
       _clearSignal();
+      _markSetupProgressStale();
       await fetchPaymentMethods();
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());

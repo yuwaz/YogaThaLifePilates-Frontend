@@ -8,6 +8,7 @@ import '../models/member.dart';
 import '../providers/salons_provider.dart';
 import '../providers/member_types_provider.dart';
 import '../theme/app_design_tokens.dart';
+import '../widgets/setup_prerequisite_notice.dart';
 
 typedef MemberEditOnSave =
     Future<String?> Function(
@@ -101,6 +102,10 @@ class _MemberEditDialogState extends ConsumerState<MemberEditDialog> {
     final l10n = AppLocalizations.of(context);
     final memberTypesState = ref.watch(memberTypesProvider);
     final memberTypes = memberTypesState.memberTypes;
+    // No member type exists yet: the dropdown would only yield "required".
+    // Explain and offer setup instead (loading state keeps the dropdown).
+    final memberTypeMissing =
+        memberTypes.isEmpty && !memberTypesState.isLoading;
     final selectedMemberTypeId =
         memberTypes.any(
           (type) => int.tryParse(type.id.toString()) == _memberTypeId,
@@ -279,43 +284,49 @@ class _MemberEditDialogState extends ConsumerState<MemberEditDialog> {
                 isExpanded: true,
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<int>(
-                value: selectedMemberTypeId,
-                decoration: InputDecoration(
-                  labelText: l10n?.translate('memberType') ?? 'Member Type',
-                  labelStyle: AppTypography.label,
+              if (memberTypeMissing)
+                const SetupPrerequisiteNotice(
+                  requirement: 'memberTypes',
+                  compact: true,
+                )
+              else
+                DropdownButtonFormField<int>(
+                  value: selectedMemberTypeId,
+                  decoration: InputDecoration(
+                    labelText: l10n?.translate('memberType') ?? 'Member Type',
+                    labelStyle: AppTypography.label,
+                  ),
+                  items: memberTypes
+                      .map<DropdownMenuItem<int>>(
+                        (type) => DropdownMenuItem<int>(
+                          value: int.tryParse(type.id.toString()),
+                          child: Text(type.name),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: _isSubmitting
+                      ? null
+                      : (value) {
+                          debugPrint(
+                            '[MemberEditDialog] memberType changed: \\${value}',
+                          );
+                          if (value != null) {
+                            setState(() {
+                              _memberTypeId = value;
+                            });
+                          }
+                        },
+                  validator: (value) {
+                    debugPrint(
+                      '[MemberEditDialog] memberType validator: \\${value}',
+                    );
+                    if (value == null) {
+                      return l10n?.translate('memberTypeRequired') ??
+                          'Member type is required';
+                    }
+                    return null;
+                  },
                 ),
-                items: memberTypes
-                    .map<DropdownMenuItem<int>>(
-                      (type) => DropdownMenuItem<int>(
-                        value: int.tryParse(type.id.toString()),
-                        child: Text(type.name),
-                      ),
-                    )
-                    .toList(),
-                onChanged: _isSubmitting
-                    ? null
-                    : (value) {
-                        debugPrint(
-                          '[MemberEditDialog] memberType changed: \\${value}',
-                        );
-                        if (value != null) {
-                          setState(() {
-                            _memberTypeId = value;
-                          });
-                        }
-                      },
-                validator: (value) {
-                  debugPrint(
-                    '[MemberEditDialog] memberType validator: \\${value}',
-                  );
-                  if (value == null) {
-                    return l10n?.translate('memberTypeRequired') ??
-                        'Member type is required';
-                  }
-                  return null;
-                },
-              ),
               if (_backendError != null) ...[
                 const SizedBox(height: 12),
                 Text(
@@ -339,7 +350,7 @@ class _MemberEditDialogState extends ConsumerState<MemberEditDialog> {
         const SizedBox(width: 8),
         ElevatedButton.icon(
           style: AppButtonStyles.primary,
-          onPressed: _isSubmitting
+          onPressed: _isSubmitting || memberTypeMissing
               ? null
               : () async {
                   debugPrint('[MemberEditDialog] submit pressed');

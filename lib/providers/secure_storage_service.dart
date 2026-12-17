@@ -15,6 +15,8 @@ class SecureStorageService {
   static const _roleKey = 'user_role';
   static const _salonsKey = 'assigned_salon_ids';
   static const _lastStudioCodeKey = 'last_studio_code';
+  static const _studioCodePrefix = 'studio_code:';
+  static const _tourDismissedPrefix = 'guided_tour_dismissed:';
   static const _pendingPurchasePrefix = 'subscription_pending_purchase_intent';
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
 
@@ -59,6 +61,41 @@ class SecureStorageService {
     final normalized = studioCode.trim();
     if (normalized.isEmpty) return;
     await _storage.write(key: _lastStudioCodeKey, value: normalized);
+  }
+
+  /// Studio code keyed by studio id, so onboarding can show the code of the
+  /// studio the session belongs to (not merely the last one typed at login).
+  Future<void> saveStudioCodeForStudio(int studioId, String studioCode) async {
+    final normalized = studioCode.trim();
+    if (studioId <= 0 || normalized.isEmpty) return;
+    await _storage.write(key: '$_studioCodePrefix$studioId', value: normalized);
+  }
+
+  Future<String?> getStudioCodeForStudio(int studioId) async {
+    if (studioId <= 0) return null;
+    final value = await _storage.read(key: '$_studioCodePrefix$studioId');
+    final normalized = value?.trim() ?? '';
+    return normalized.isEmpty ? null : normalized;
+  }
+
+  // Guided tour flags are scoped to studio + user so another account on the
+  // same device (or the same owner in another studio) is unaffected.
+  String _tourScope(int studioId, int userId) => '$studioId:$userId';
+
+  Future<bool> isGuidedTourDismissed(int studioId, int userId) async {
+    if (studioId <= 0 || userId <= 0) return false;
+    return await _storage.read(
+          key: '$_tourDismissedPrefix${_tourScope(studioId, userId)}',
+        ) ==
+        'true';
+  }
+
+  Future<void> markGuidedTourDismissed(int studioId, int userId) async {
+    if (studioId <= 0 || userId <= 0) return;
+    await _storage.write(
+      key: '$_tourDismissedPrefix${_tourScope(studioId, userId)}',
+      value: 'true',
+    );
   }
 
   Future<void> clearAuthData() async {
