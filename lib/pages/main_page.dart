@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/subscription_enforcement_signal.dart';
 import '../models/subscription_status.dart';
 import '../providers/auth_provider.dart';
+import '../providers/main_navigation_provider.dart';
 import '../providers/subscription_enforcement_provider.dart';
 import '../providers/subscription_status_provider.dart';
 import 'members_page.dart';
@@ -97,6 +98,16 @@ class _MainPageState extends ConsumerState<MainPage> {
         .toList();
   }
 
+  /// Publishes the visible tab so pages can defer work until shown. Deferred
+  /// to post-frame because providers must not be written during build.
+  void _publishActiveTab(String? key) {
+    if (ref.read(activeMainTabProvider) == key) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ref.read(activeMainTabProvider) == key) return;
+      ref.read(activeMainTabProvider.notifier).state = key;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authProvider);
@@ -107,6 +118,7 @@ class _MainPageState extends ConsumerState<MainPage> {
     final isAdmin = _role == 'admin';
 
     if (enforcementState.signal != null) {
+      _publishActiveTab(null);
       return _SubscriptionRecoveryScaffold(
         isAdmin: isAdmin,
         isCheckUnavailable:
@@ -126,6 +138,7 @@ class _MainPageState extends ConsumerState<MainPage> {
 
     // 0 nav items: show safe message
     if (navItems.isEmpty) {
+      _publishActiveTab(null);
       return Scaffold(
         backgroundColor: AppDesignTokens.backgroundPrimary,
         body: Center(
@@ -140,6 +153,7 @@ class _MainPageState extends ConsumerState<MainPage> {
 
     // 1 nav item: show only that page, no BottomNavigationBar
     if (navItems.length == 1) {
+      _publishActiveTab(navItems[0].permissionKey);
       return Scaffold(
         backgroundColor: AppDesignTokens.backgroundPrimary,
         body: navItems[0].page,
@@ -148,6 +162,7 @@ class _MainPageState extends ConsumerState<MainPage> {
 
     // 2 or more nav items: normal behavior
     final selectedItem = navItems[_selectedIndex];
+    _publishActiveTab(selectedItem.permissionKey);
     final hideBottomNavigation =
         isLandscape && selectedItem.permissionKey == 'reservations';
     return Scaffold(

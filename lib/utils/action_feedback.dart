@@ -64,6 +64,20 @@ String actionFailureMessage(
   return '${_translate(context, '${_key(action)}Failure')} ${_translate(context, reason)}';
 }
 
+String noShowFailureMessage(BuildContext context, Object error) {
+  final message = error.toString().toLowerCase();
+  if (message.contains('status code: 409')) {
+    return _translate(context, 'noShowDuplicate');
+  }
+  if (message.contains('no remaining lessons')) {
+    return _translate(context, 'noShowInsufficientLessons');
+  }
+  if (message.contains('no-shows require a package membership')) {
+    return _translate(context, 'noShowPackageRequired');
+  }
+  return actionFailureMessage(context, ActionFeedback.attendanceCreate, error);
+}
+
 String _translate(BuildContext context, String key) {
   return AppLocalizations.of(context)?.translate(key) ?? key;
 }
@@ -128,12 +142,25 @@ String? _knownReasonKey(Object? error) {
       message.contains('invalid email or password')) {
     return 'feedbackReasonInvalidCredentials';
   }
+  if (message.contains('studio_owner_required')) {
+    return 'feedbackReasonOwnerRequired';
+  }
+  if (message.contains('admin_required')) {
+    return 'feedbackReasonAdminRequired';
+  }
+  if (message.contains('studio owner cannot be deleted') ||
+      message.contains('studio owner role cannot be changed')) {
+    return 'feedbackReasonOwnerProtected';
+  }
   if (message.contains('no auth token') ||
       message.contains('unauthorized') ||
-      message.contains('forbidden') ||
-      message.contains('status code: 401') ||
-      message.contains('status code: 403')) {
+      message.contains('status code: 401')) {
     return 'feedbackReasonSessionExpired';
+  }
+  // 403 means the signed-in user lacks the role/permission (e.g. a demoted
+  // admin whose token still carries the old role), not an expired session.
+  if (message.contains('forbidden') || message.contains('status code: 403')) {
+    return 'feedbackReasonForbidden';
   }
   if (message.contains('status code: 400') || message.contains('bad request')) {
     return 'feedbackReasonInvalidRequest';

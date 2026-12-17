@@ -8,6 +8,18 @@ final reportsProvider = StateNotifierProvider<ReportsNotifier, ReportsState>(
   (ref) => ReportsNotifier(ref),
 );
 
+/// Monotonic counter bumped after every successful report-affecting mutation
+/// (payments/refunds, expenses, attendance, packages, members, manual card
+/// usage). The Reports page listens and refetches only while visible, so
+/// mutations cost zero extra requests until the user looks at Reports.
+final reportsInvalidationProvider = StateProvider<int>((ref) => 0);
+
+/// Signals that persisted report inputs changed. Call only on confirmed
+/// success (2xx) so failed mutations never trigger a refetch.
+void markReportsStale(ProviderReader read) {
+  read(reportsInvalidationProvider.notifier).state++;
+}
+
 class ReportsState {
   final bool loading;
   final String? error;
@@ -29,6 +41,10 @@ class ReportsState {
 
 class ReportsNotifier extends StateNotifier<ReportsState> {
   final Ref _ref;
+
+  /// Sequence of the most recently issued request; responses for earlier
+  /// requests (filter changed or refreshed mid-flight) are discarded.
+  int _requestSeq = 0;
 
   ReportsNotifier(this._ref) : super(ReportsState());
 
@@ -82,7 +98,10 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
     return normalized;
   }
 
-  Future<void> fetchReports({
+  /// Fetches reports for the given filters. Returns true when this response
+  /// was applied, false when it was superseded by a newer request, the
+  /// notifier was disposed, or the request failed.
+  Future<bool> fetchReports({
     required String token,
     required String rangeType, // daily, weekly, monthly
     required DateTime startDate,
@@ -90,6 +109,7 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
     int? salonId,
     int? instructorId,
   }) async {
+    final seq = ++_requestSeq;
     state = state.copyWith(loading: true, error: null);
     final stopwatch = Stopwatch()..start();
     try {
@@ -114,6 +134,8 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
         headers: {'Authorization': 'Bearer $token'},
       );
       print('[ReportsPage] REPORTS RESPONSE STATUS: ${response.statusCode}');
+      // A newer request (filter change / refresh) owns the state now.
+      if (!mounted || seq != _requestSeq) return false;
       if (response.statusCode == 200) {
         _clearSignal();
         final data = _normalizeReportsData(
@@ -123,6 +145,7 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
           '[ReportsPage] reports loaded: ${data.length} top-level keys in ${stopwatch.elapsedMilliseconds}ms',
         );
         state = state.copyWith(loading: false, data: data);
+        return true;
       } else {
         _reportSignal(response);
         print(
@@ -132,9 +155,12 @@ class ReportsNotifier extends StateNotifier<ReportsState> {
           loading: false,
           error: 'Failed to fetch reports',
         );
+        return false;
       }
     } catch (e) {
+      if (!mounted || seq != _requestSeq) return false;
       state = state.copyWith(loading: false, error: e.toString());
+      return false;
     }
   }
 }

@@ -222,9 +222,16 @@ class _AuthInitState extends ConsumerState<AuthInit> {
           ),
         );
 
+        // Stored role/permissions may be stale and ownership is never
+        // persisted: refresh from /auth/me alongside the onboarding gate.
+        // Best-effort; offline keeps the restored session as-is.
+        final profileRefresh = ref
+            .read(authProvider.notifier)
+            .refreshProfileFromServer();
         final gateResolution = await ref
             .read(studioOnboardingProvider.notifier)
             .resolveOnboardingGate();
+        await profileRefresh;
 
         switch (gateResolution.decision) {
           case OnboardingGateDecision.incomplete:

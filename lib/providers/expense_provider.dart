@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../api_config.dart';
 import '../models/expense.dart';
 import 'subscription_enforcement_provider.dart';
+import 'reports_provider.dart';
 
 final expenseProvider =
     StateNotifierProvider<ExpenseNotifier, AsyncValue<List<Expense>>>(
@@ -28,6 +29,8 @@ class ExpenseNotifier extends StateNotifier<AsyncValue<List<Expense>>> {
   void _clearSignal() {
     clearSubscriptionEnforcementSignal(_ref.read);
   }
+
+  void _markReportsStale() => markReportsStale(_ref.read);
 
   static String get baseUrl => '${ApiConfig.baseUrl}/settings/expenses';
 
@@ -115,6 +118,7 @@ class ExpenseNotifier extends StateNotifier<AsyncValue<List<Expense>>> {
 
       if (response.statusCode == 201 || response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         await fetchExpenses(token);
         return null;
       }
@@ -166,6 +170,7 @@ class ExpenseNotifier extends StateNotifier<AsyncValue<List<Expense>>> {
 
       if (response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         await fetchExpenses(token);
         return null;
       }
@@ -212,6 +217,7 @@ class ExpenseNotifier extends StateNotifier<AsyncValue<List<Expense>>> {
 
       if (response.statusCode == 204 || response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         await fetchExpenses(token);
         return null;
       }

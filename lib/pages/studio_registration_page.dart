@@ -326,6 +326,9 @@ class _StudioRegistrationPageState
             assignedSalonIds: assignedSalonIds,
             permissions: permissions,
           );
+      // The registering user is the owner, but ownership is only ever taken
+      // from /auth/me (best-effort here; refreshed again on restore).
+      await ref.read(authProvider.notifier).refreshProfileFromServer();
 
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import '../models/instructor.dart' as model;
+import '../utils/staff_access.dart';
 import 'secure_storage_service.dart';
 import 'subscription_enforcement_provider.dart';
 
@@ -42,8 +43,11 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
       '${ApiConfig.baseUrl}/settings/users/instructors';
   static String get _usersBaseUrl => '${ApiConfig.baseUrl}/settings/users';
   final SecureStorageService _storage = SecureStorageService();
+  final Future<String?> Function()? _tokenReader;
 
-  InstructorsProvider(this._ref) : super(InstructorsState(instructors: [])) {
+  InstructorsProvider(this._ref, {Future<String?> Function()? tokenReader})
+    : _tokenReader = tokenReader,
+      super(InstructorsState(instructors: [])) {
     fetchInstructors();
   }
 
@@ -60,11 +64,50 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
   }
 
   Future<Map<String, String>> _authHeaders() async {
-    final token = await _storage.getToken();
+    final token = await (_tokenReader?.call() ?? _storage.getToken());
     return {
       'Content-Type': 'application/json',
       if (token != null) 'Authorization': 'Bearer $token',
     };
+  }
+
+  /// Extracts a readable error from a failed response. The backend uses both
+  /// `message` and `error` (e.g. `STUDIO_OWNER_REQUIRED`); bare 401/403
+  /// responses carry no body, so the status is encoded for feedback mapping.
+  static String describeFailure(http.Response response) {
+    String? backendMsg;
+    if (response.body.trim().isNotEmpty) {
+      try {
+        final resp = json.decode(response.body);
+        if (resp is Map) {
+          backendMsg = (resp['message'] ?? resp['error'])?.toString();
+          final details = resp['details'];
+          if (backendMsg == null && details is List && details.isNotEmpty) {
+            final first = details.first;
+            if (first is Map && first['message'] != null) {
+              backendMsg = first['message'].toString();
+            }
+          }
+        }
+      } catch (_) {
+        backendMsg = response.body;
+      }
+    }
+    final trimmed = (backendMsg ?? '').trim();
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      final prefix = response.statusCode == 401 ? 'Unauthorized' : 'Forbidden';
+      return trimmed.isEmpty
+          ? '$prefix (status code: ${response.statusCode})'
+          : '$prefix (status code: ${response.statusCode}): $trimmed';
+    }
+    return trimmed.isEmpty
+        ? 'Request failed (status code: ${response.statusCode})'
+        : trimmed;
+  }
+
+  void _failWith(http.Response response) {
+    _reportSignal(response);
+    state = state.copyWith(isLoading: false, error: describeFailure(response));
   }
 
   Future<void> fetchInstructors() async {
@@ -126,15 +169,11 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
     state = state.copyWith(isLoading: true, error: null);
     try {
       final url = _usersBaseUrl;
-      final body = {
-        'username': instructor.username,
-        'password': instructor.password,
-        'role': 'instructor',
-        'assignedSalonIds': instructor.assignedSalonIds,
-        'permissions': instructor.permissions,
-        'groupSessionFee': instructor.groupSessionFee,
-        'individualSessionFee': instructor.individualSessionFee,
-      };
+      final body = buildStaffUserPayload(
+        instructor,
+        isCreate: true,
+        includeRole: true,
+      );
       print('Instructor create request url: $url');
       final response = await http.post(
         Uri.parse(url),
@@ -150,33 +189,26 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
         // Optionally, you could add created to state.instructors here, but to keep logic consistent, just refresh list
         await fetchInstructors();
       } else {
-        _reportSignal(response);
-        String backendMsg = '';
-        try {
-          final resp = json.decode(response.body);
-          backendMsg = resp['message']?.toString() ?? response.body;
-        } catch (_) {
-          backendMsg = response.body;
-        }
-        state = state.copyWith(isLoading: false, error: backendMsg);
+        _failWith(response);
       }
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
     }
   }
 
-  Future<void> updateInstructor(model.Instructor instructor) async {
+  /// Updates a staff user. [includeRole] is only true when the actor is the
+  /// studio owner; otherwise the stored role is preserved by omitting it.
+  Future<void> updateInstructor(
+    model.Instructor instructor, {
+    bool includeRole = false,
+  }) async {
     state = state.copyWith(isLoading: true, error: null);
     try {
-      final body = {
-        'username': instructor.username,
-        'password': instructor.password,
-        'role': 'instructor',
-        'assignedSalonIds': instructor.assignedSalonIds,
-        'permissions': instructor.permissions,
-        'groupSessionFee': instructor.groupSessionFee,
-        'individualSessionFee': instructor.individualSessionFee,
-      };
+      final body = buildStaffUserPayload(
+        instructor,
+        isCreate: false,
+        includeRole: includeRole,
+      );
       final url = '$_usersBaseUrl/${instructor.id}';
       print('Instructor update request url: $url');
       final response = await http.put(
@@ -187,17 +219,9 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
       print('Instructor update response status: ${response.statusCode}');
       if (response.statusCode == 200) {
         _clearSignal();
-        fetchInstructors();
+        await fetchInstructors();
       } else {
-        _reportSignal(response);
-        String backendMsg = '';
-        try {
-          final resp = json.decode(response.body);
-          backendMsg = resp['message']?.toString() ?? response.body;
-        } catch (_) {
-          backendMsg = response.body;
-        }
-        state = state.copyWith(isLoading: false, error: backendMsg);
+        _failWith(response);
       }
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
@@ -220,7 +244,7 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
       if (response.statusCode != 200 && response.statusCode != 204) {
         _reportSignal(response);
         throw Exception(
-          'Failed to delete instructor: ${response.statusCode} ${response.body}',
+          'Failed to delete instructor: ${describeFailure(response)}',
         );
       }
       _clearSignal();
@@ -230,33 +254,34 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
     }
   }
 
-  Future<String?> getToken() => _storage.getToken();
+  Future<String?> getToken() =>
+      _tokenReader != null ? _tokenReader() : _storage.getToken();
 
+  /// Resets a staff password. Instructor accounts use the dedicated
+  /// instructor endpoint; admin accounts (owner-only targets per backend)
+  /// go through `PUT /settings/users/:id` with `newPassword`, since the
+  /// instructor endpoint only matches `role: instructor`.
   Future<void> resetInstructorPassword({
     required String instructorId,
     required String newPassword,
+    String role = 'instructor',
   }) async {
     state = state.copyWith(isLoading: true, error: null);
     try {
-      final url = '$_instructorsBaseUrl/$instructorId/password';
-      final response = await http.patch(
-        Uri.parse(url),
-        headers: await _authHeaders(),
-        body: json.encode({'newPassword': newPassword}),
-      );
+      final isAdminTarget = isStaffAdminRole(role);
+      final url = isAdminTarget
+          ? '$_usersBaseUrl/$instructorId'
+          : '$_instructorsBaseUrl/$instructorId/password';
+      final headers = await _authHeaders();
+      final body = json.encode({'newPassword': newPassword});
+      final response = isAdminTarget
+          ? await http.put(Uri.parse(url), headers: headers, body: body)
+          : await http.patch(Uri.parse(url), headers: headers, body: body);
       if (response.statusCode == 200 || response.statusCode == 204) {
         _clearSignal();
         state = state.copyWith(isLoading: false, error: null);
       } else {
-        _reportSignal(response);
-        String backendMsg = '';
-        try {
-          final resp = json.decode(response.body);
-          backendMsg = resp['message']?.toString() ?? response.body;
-        } catch (_) {
-          backendMsg = response.body;
-        }
-        state = state.copyWith(isLoading: false, error: backendMsg);
+        _failWith(response);
       }
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
@@ -285,15 +310,7 @@ class InstructorsProvider extends StateNotifier<InstructorsState> {
         _clearSignal();
         await fetchInstructors();
       } else {
-        _reportSignal(response);
-        String backendMsg = '';
-        try {
-          final resp = json.decode(response.body);
-          backendMsg = resp['message']?.toString() ?? response.body;
-        } catch (_) {
-          backendMsg = response.body;
-        }
-        state = state.copyWith(isLoading: false, error: backendMsg);
+        _failWith(response);
       }
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());

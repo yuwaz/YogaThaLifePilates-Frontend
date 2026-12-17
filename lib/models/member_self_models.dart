@@ -251,6 +251,9 @@ class MemberAttendance {
   final int? reservationId;
   final String? salonName;
   final String? instructorName;
+  final String kind;
+
+  bool get isNoShow => kind == 'no_show';
 
   const MemberAttendance({
     required this.id,
@@ -258,6 +261,7 @@ class MemberAttendance {
     required this.reservationId,
     required this.salonName,
     required this.instructorName,
+    this.kind = 'completed',
   });
 
   factory MemberAttendance.fromJson(Map<String, dynamic> json) {
@@ -275,6 +279,7 @@ class MemberAttendance {
           : memberSelfInt(json['reservationId']),
       salonName: salon?['name']?.toString(),
       instructorName: instructor?['name']?.toString(),
+      kind: json['kind']?.toString() ?? 'completed',
     );
   }
 }

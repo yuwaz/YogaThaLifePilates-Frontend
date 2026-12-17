@@ -13,8 +13,12 @@ import '../models/payment.dart';
 // import 'add_payment_dialog.dart';
 
 import '../l10n/app_localizations.dart';
+import 'member_detail_page.dart';
 import 'member_payment_details_page.dart';
+import '../providers/auth_provider.dart';
+import '../providers/equipment_provider.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/staff_access.dart';
 import '../utils/action_feedback.dart';
 import '../theme/app_design_tokens.dart';
 import '../widgets/notification_bell_button.dart';
@@ -1176,13 +1180,39 @@ class _PaymentsPageState extends ConsumerState<PaymentsPage> {
                                   final member = memberMap[p.memberId];
                                   final memberName =
                                       member?.name ?? 'Üye ID: \\${p.memberId}';
+                                  final canOpenMember =
+                                      member != null &&
+                                      canOpenMemberDetail(
+                                        ref.read(authProvider),
+                                        member,
+                                      );
                                   return Card(
                                     margin: const EdgeInsets.symmetric(
                                       horizontal: 12,
                                       vertical: 6,
                                     ),
                                     child: ListTile(
+                                      key: ValueKey('paymentRecord-${p.id}'),
                                       dense: true,
+                                      onTap: canOpenMember
+                                          ? () => Navigator.of(context).push(
+                                              MaterialPageRoute(
+                                                builder: (_) =>
+                                                    MemberDetailPage(
+                                                      member: member,
+                                                      salons: ref
+                                                          .read(salonsProvider)
+                                                          .salons,
+                                                      equipment: ref
+                                                          .read(
+                                                            equipmentProvider,
+                                                          )
+                                                          .equipmentList,
+                                                      token: widget.token,
+                                                    ),
+                                              ),
+                                            )
+                                          : null,
                                       leading: CircleAvatar(
                                         backgroundColor: _memberTypeColor(
                                           member,
@@ -1324,140 +1354,164 @@ class _PaymentsPageState extends ConsumerState<PaymentsPage> {
                                       ),
                                   ],
                                 ),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      icon: const Icon(AppIcons.edit),
-                                      style: AppButtonStyles.compactIcon,
-                                      onPressed: () async {
-                                        final result = await showDialog(
-                                          context: context,
-                                          builder: (ctx) => ExpenseFormDialog(
-                                            token: widget.token,
-                                            instructorSalonIds:
-                                                widget.instructorSalonIds,
-                                            initialExpense: e,
+                                // Expense edit/delete are admin-only on the
+                                // backend (owner + staff admins).
+                                trailing: !widget.isAdmin
+                                    ? null
+                                    : Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            icon: const Icon(AppIcons.edit),
+                                            style: AppButtonStyles.compactIcon,
+                                            onPressed: () async {
+                                              final result = await showDialog(
+                                                context: context,
+                                                builder: (ctx) =>
+                                                    ExpenseFormDialog(
+                                                      token: widget.token,
+                                                      instructorSalonIds: widget
+                                                          .instructorSalonIds,
+                                                      initialExpense: e,
+                                                    ),
+                                              );
+
+                                              if (!context.mounted) return;
+
+                                              if (result is String &&
+                                                  result.startsWith(
+                                                    'success:',
+                                                  )) {
+                                                ScaffoldMessenger.of(
+                                                  context,
+                                                ).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      actionSuccessMessage(
+                                                        context,
+                                                        ActionFeedback
+                                                            .expenseUpdate,
+                                                      ),
+                                                    ),
+                                                    backgroundColor:
+                                                        AppDesignTokens.success,
+                                                  ),
+                                                );
+                                              } else if (result is String &&
+                                                  result.isNotEmpty) {
+                                                ScaffoldMessenger.of(
+                                                  context,
+                                                ).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      actionFailureMessage(
+                                                        context,
+                                                        ActionFeedback
+                                                            .expenseUpdate,
+                                                        result,
+                                                      ),
+                                                    ),
+                                                    backgroundColor: Colors.red,
+                                                  ),
+                                                );
+                                              }
+                                            },
                                           ),
-                                        );
+                                          const SizedBox(width: 12),
+                                          IconButton(
+                                            icon: const Icon(AppIcons.delete),
+                                            color: AppDesignTokens.destructive,
+                                            onPressed: () async {
+                                              final shouldDelete =
+                                                  await showDialog<bool>(
+                                                    context: context,
+                                                    builder: (dialogContext) {
+                                                      return AlertDialog(
+                                                        title: const Text(
+                                                          'Sil',
+                                                        ),
+                                                        content: const Text(
+                                                          'Bu gideri silmek istiyor musunuz?',
+                                                        ),
+                                                        actions: [
+                                                          TextButton(
+                                                            onPressed: () =>
+                                                                Navigator.pop(
+                                                                  dialogContext,
+                                                                  false,
+                                                                ),
+                                                            child: const Text(
+                                                              'Vazgeç',
+                                                            ),
+                                                          ),
+                                                          ElevatedButton(
+                                                            style:
+                                                                AppButtonStyles
+                                                                    .destructive,
+                                                            onPressed: () =>
+                                                                Navigator.pop(
+                                                                  dialogContext,
+                                                                  true,
+                                                                ),
+                                                            child: const Text(
+                                                              'Sil',
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      );
+                                                    },
+                                                  );
 
-                                        if (!context.mounted) return;
+                                              if (shouldDelete != true) return;
 
-                                        if (result is String &&
-                                            result.startsWith('success:')) {
-                                          ScaffoldMessenger.of(
-                                            context,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                actionSuccessMessage(
+                                              final error = await ref
+                                                  .read(
+                                                    expenseProvider.notifier,
+                                                  )
+                                                  .deleteExpense(
+                                                    widget.token,
+                                                    e.id,
+                                                  );
+
+                                              if (!context.mounted) return;
+
+                                              if (error == null) {
+                                                ScaffoldMessenger.of(
                                                   context,
-                                                  ActionFeedback.expenseUpdate,
-                                                ),
-                                              ),
-                                              backgroundColor:
-                                                  AppDesignTokens.success,
-                                            ),
-                                          );
-                                        } else if (result is String &&
-                                            result.isNotEmpty) {
-                                          ScaffoldMessenger.of(
-                                            context,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                actionFailureMessage(
-                                                  context,
-                                                  ActionFeedback.expenseUpdate,
-                                                  result,
-                                                ),
-                                              ),
-                                              backgroundColor: Colors.red,
-                                            ),
-                                          );
-                                        }
-                                      },
-                                    ),
-                                    const SizedBox(width: 12),
-                                    IconButton(
-                                      icon: const Icon(AppIcons.delete),
-                                      color: AppDesignTokens.destructive,
-                                      onPressed: () async {
-                                        final shouldDelete = await showDialog<bool>(
-                                          context: context,
-                                          builder: (dialogContext) {
-                                            return AlertDialog(
-                                              title: const Text('Sil'),
-                                              content: const Text(
-                                                'Bu gideri silmek istiyor musunuz?',
-                                              ),
-                                              actions: [
-                                                TextButton(
-                                                  onPressed: () =>
-                                                      Navigator.pop(
-                                                        dialogContext,
-                                                        false,
+                                                ).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      actionSuccessMessage(
+                                                        context,
+                                                        ActionFeedback
+                                                            .expenseDelete,
                                                       ),
-                                                  child: const Text('Vazgeç'),
-                                                ),
-                                                ElevatedButton(
-                                                  style: AppButtonStyles
-                                                      .destructive,
-                                                  onPressed: () =>
-                                                      Navigator.pop(
-                                                        dialogContext,
-                                                        true,
+                                                    ),
+                                                    backgroundColor:
+                                                        AppDesignTokens.success,
+                                                  ),
+                                                );
+                                              } else {
+                                                ScaffoldMessenger.of(
+                                                  context,
+                                                ).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      actionFailureMessage(
+                                                        context,
+                                                        ActionFeedback
+                                                            .expenseDelete,
+                                                        error,
                                                       ),
-                                                  child: const Text('Sil'),
-                                                ),
-                                              ],
-                                            );
-                                          },
-                                        );
-
-                                        if (shouldDelete != true) return;
-
-                                        final error = await ref
-                                            .read(expenseProvider.notifier)
-                                            .deleteExpense(widget.token, e.id);
-
-                                        if (!context.mounted) return;
-
-                                        if (error == null) {
-                                          ScaffoldMessenger.of(
-                                            context,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                actionSuccessMessage(
-                                                  context,
-                                                  ActionFeedback.expenseDelete,
-                                                ),
-                                              ),
-                                              backgroundColor:
-                                                  AppDesignTokens.success,
-                                            ),
-                                          );
-                                        } else {
-                                          ScaffoldMessenger.of(
-                                            context,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                actionFailureMessage(
-                                                  context,
-                                                  ActionFeedback.expenseDelete,
-                                                  error,
-                                                ),
-                                              ),
-                                              backgroundColor: Colors.red,
-                                            ),
-                                          );
-                                        }
-                                      },
-                                    ),
-                                  ],
-                                ),
+                                                    ),
+                                                    backgroundColor: Colors.red,
+                                                  ),
+                                                );
+                                              }
+                                            },
+                                          ),
+                                        ],
+                                      ),
                               ),
                             );
                           },

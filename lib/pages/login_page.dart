@@ -171,9 +171,15 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           );
 
           ref.invalidate(studioOnboardingProvider);
+          // Login never returns isStudioOwner: fetch the authoritative
+          // profile alongside the onboarding gate (fails closed on error).
+          final profileRefresh = ref
+              .read(authProvider.notifier)
+              .refreshProfileFromServer();
           final gateResolution = await ref
               .read(studioOnboardingProvider.notifier)
               .resolveOnboardingGate();
+          await profileRefresh;
 
           if (!mounted) return;
 

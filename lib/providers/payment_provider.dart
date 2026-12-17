@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import '../models/payment.dart';
 import 'subscription_enforcement_provider.dart';
+import 'reports_provider.dart';
 
 final paymentProvider =
     StateNotifierProvider<PaymentNotifier, AsyncValue<List<Payment>>>(
@@ -26,6 +27,8 @@ class PaymentNotifier extends StateNotifier<AsyncValue<List<Payment>>> {
   void _clearSignal() {
     clearSubscriptionEnforcementSignal(_ref.read);
   }
+
+  void _markReportsStale() => markReportsStale(_ref.read);
 
   static String get baseUrl => '${ApiConfig.baseUrl}/settings/payments';
 
@@ -114,6 +117,7 @@ class PaymentNotifier extends StateNotifier<AsyncValue<List<Payment>>> {
 
       if (response.statusCode == 201 || response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         await fetchPayments(token);
         return null;
       }
@@ -160,6 +164,7 @@ class PaymentNotifier extends StateNotifier<AsyncValue<List<Payment>>> {
 
       if (response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         await fetchPayments(token);
         return null;
       }
@@ -202,6 +207,7 @@ class PaymentNotifier extends StateNotifier<AsyncValue<List<Payment>>> {
 
       if (response.statusCode == 204 || response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         await fetchPayments(token);
         return null;
       }

@@ -1,4 +1,13 @@
 {
+  "noShow": "No-show",
+  "noShowExplanation": "One package lesson is deducted without instructor payout.",
+  "noShowDuplicate": "A no-show has already been recorded for this member on this date.",
+  "noShowInsufficientLessons": "The member has no remaining package lessons.",
+  "noShowPackageRequired": "No-shows require a package membership; card-based memberships are not eligible.",
+  "noShowNoSalon": "No eligible salon is assigned to this member.",
+  "noShowCannotEdit": "No-shows cannot be edited",
+  "noShowDeleteTitle": "Delete no-show",
+  "noShowDeleteConfirm": "Delete this no-show and restore one package lesson?",
   "reservationDetails": "Reservation Details",
   "deleteReservation": "Delete Reservation",
   "deleteReservationConfirm": "Are you sure you want to delete this reservation?",
@@ -609,5 +618,17 @@
   "notificationSettingsSaveSuccess": "Notification settings saved.",
   "notificationSettingsSaveFailure": "Notification settings could not be saved.",
   "invalidTimeFormat": "Enter a valid time (HH:MM, 24h)",
-  "valueOutOfRange": "Enter a value between %min and %max"
+  "valueOutOfRange": "Enter a value between %min and %max",
+  "staffAdminToggle": "Administrator (Admin)",
+  "staffAdminToggleDescription": "Full operational access. Can still teach, has session fees and appears in instructor selection.",
+  "staffAdminPermissionsNote": "Administrators can access every page; no permission selection is needed.",
+  "staffAdminBadge": "Admin",
+  "staffOwnerBadge": "Studio Owner",
+  "staffAdminOnlyOwnerCanDelete": "Only the studio owner can delete administrator accounts.",
+  "feedbackReasonOwnerRequired": "Only the studio owner can perform this action.",
+  "feedbackReasonAdminRequired": "This action requires the administrator role.",
+  "feedbackReasonOwnerProtected": "The studio owner account cannot be changed or deleted.",
+  "feedbackReasonForbidden": "You do not have permission for this action.",
+  "attendanceHistory": "Attendance History",
+  "view": "View"
 }

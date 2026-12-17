@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import '../models/member.dart';
 import 'subscription_enforcement_provider.dart';
+import 'reports_provider.dart';
 
 enum MemberStatus { initial, loading, loaded, error }
 
@@ -154,6 +155,8 @@ class MemberNotifier extends StateNotifier<MemberState> {
     clearSubscriptionEnforcementSignal(_ref.read);
   }
 
+  void _markReportsStale() => markReportsStale(_ref.read);
+
   Future<Member?> fetchMemberDetail(int memberId, String token) async {
     try {
       final url = '$BASE_URL/$memberId';
@@ -190,6 +193,7 @@ class MemberNotifier extends StateNotifier<MemberState> {
       );
       if (response.statusCode == 200 || response.statusCode == 204) {
         _clearSignal();
+        _markReportsStale();
         await fetchMembers(token);
         return null;
       } else {
@@ -311,6 +315,7 @@ class MemberNotifier extends StateNotifier<MemberState> {
       );
       if (response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         await fetchAllMembers(token);
         return null;
       } else {
@@ -438,6 +443,7 @@ class MemberNotifier extends StateNotifier<MemberState> {
 
       if (response.statusCode == 201) {
         _clearSignal();
+        _markReportsStale();
         await fetchMembers(token);
         return null;
       } else {
@@ -507,6 +513,7 @@ class MemberNotifier extends StateNotifier<MemberState> {
 
       if (response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         await fetchMembers(token);
         return null;
       } else {
@@ -551,6 +558,7 @@ class MemberNotifier extends StateNotifier<MemberState> {
 
       if (response.statusCode == 200 || response.statusCode == 204) {
         _clearSignal();
+        _markReportsStale();
         // Success: clear loading and refresh
         await fetchMembers(token);
         state = state.copyWith(status: MemberStatus.loaded, error: null);
@@ -623,6 +631,7 @@ class MemberNotifier extends StateNotifier<MemberState> {
       if (response.statusCode == 200 &&
           contentType.contains('application/json')) {
         _clearSignal();
+        _markReportsStale();
         await fetchMembers(token);
         return null;
       } else if (contentType.contains('text/html')) {
@@ -694,6 +703,7 @@ class MemberNotifier extends StateNotifier<MemberState> {
 
       if (response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         return null;
       }
       if (response.statusCode == 409) {

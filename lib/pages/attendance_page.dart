@@ -13,8 +13,13 @@ import '../l10n/app_localizations.dart';
 import '../widgets/instructor_picker_field.dart';
 import '../widgets/notification_bell_button.dart';
 import 'member_attendance_details_page.dart';
+import 'member_detail_page.dart';
+import '../providers/auth_provider.dart';
+import '../providers/equipment_provider.dart';
+import '../providers/salons_provider.dart';
 import '../theme/app_design_tokens.dart';
 import '../utils/action_feedback.dart';
+import '../utils/staff_access.dart';
 
 class AttendancePage extends ConsumerStatefulWidget {
   final String token;
@@ -173,13 +178,15 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
             onPressed: () async {
               final result = await showDialog<bool>(
                 context: context,
-                builder: (context) => _AddAttendanceDialog(
+                builder: (context) => AddAttendanceRecordDialog(
                   members: memberState.members
                       .where((m) => m.isActive)
                       .toList(),
                   token: token,
                   ref: ref,
                   memberTypes: memberTypes,
+                  isAdmin: widget.isAdmin,
+                  instructorSalonIds: widget.instructorSalonIds,
                 ),
               );
               if (result == true) {
@@ -429,21 +436,22 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
                                                     ),
                                               ),
                                               onPressed: () async {
-                                                final result =
-                                                    await showDialog<bool>(
-                                                      context: context,
-                                                      builder: (context) =>
-                                                          _AddAttendanceDialog(
-                                                            members: memberState
-                                                                .members,
-                                                            token: token,
-                                                            ref: ref,
-                                                            memberTypes:
-                                                                memberTypes,
-                                                            initialMember:
-                                                                member,
-                                                          ),
-                                                    );
+                                                final result = await showDialog<bool>(
+                                                  context: context,
+                                                  builder: (context) =>
+                                                      AddAttendanceRecordDialog(
+                                                        members:
+                                                            memberState.members,
+                                                        token: token,
+                                                        ref: ref,
+                                                        memberTypes:
+                                                            memberTypes,
+                                                        isAdmin: widget.isAdmin,
+                                                        instructorSalonIds: widget
+                                                            .instructorSalonIds,
+                                                        initialMember: member,
+                                                      ),
+                                                );
                                                 if (result == true) {
                                                   await ref
                                                       .read(
@@ -526,9 +534,15 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
                                     foundMember?.name ??
                                     'Üye ID: ${a.memberId}';
                                 final dateStr =
-                                    '${a.date.day.toString().padLeft(2, '0')}.${a.date.month.toString().padLeft(2, '0')}.${a.date.year}';
+                                    '${a.displayDate.day.toString().padLeft(2, '0')}.${a.displayDate.month.toString().padLeft(2, '0')}.${a.displayDate.year}';
                                 final timeStr =
                                     '${a.date.hour.toString().padLeft(2, '0')}:${a.date.minute.toString().padLeft(2, '0')}';
+                                final canOpenMember =
+                                    foundMember != null &&
+                                    canOpenMemberDetail(
+                                      ref.read(authProvider),
+                                      foundMember,
+                                    );
                                 return Card(
                                   color: AppDesignTokens.surface,
                                   margin: const EdgeInsets.symmetric(
@@ -536,6 +550,23 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
                                     vertical: 6,
                                   ),
                                   child: ListTile(
+                                    key: ValueKey('attendanceRecord-${a.id}'),
+                                    onTap: canOpenMember
+                                        ? () => Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                              builder: (_) => MemberDetailPage(
+                                                member: foundMember,
+                                                salons: ref
+                                                    .read(salonsProvider)
+                                                    .salons,
+                                                equipment: ref
+                                                    .read(equipmentProvider)
+                                                    .equipmentList,
+                                                token: token,
+                                              ),
+                                            ),
+                                          )
+                                        : null,
                                     leading: CircleAvatar(
                                       backgroundColor: memberTypeColor,
                                       child: Text(
@@ -565,13 +596,26 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
                                           dateStr,
                                           style: AppTypography.caption,
                                         ),
-                                        Text(
-                                          'Saat: $timeStr',
-                                          style: AppTypography.caption.copyWith(
-                                            color:
-                                                AppDesignTokens.textSecondary,
+                                        if (a.isNoShow)
+                                          Text(
+                                            loc?.translate('noShow') ??
+                                                'No-show',
+                                            style: AppTypography.caption
+                                                .copyWith(
+                                                  color:
+                                                      AppDesignTokens.warning,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          )
+                                        else
+                                          Text(
+                                            'Saat: $timeStr',
+                                            style: AppTypography.caption
+                                                .copyWith(
+                                                  color: AppDesignTokens
+                                                      .textSecondary,
+                                                ),
                                           ),
-                                        ),
                                         if (a.instructorName != null &&
                                             a.instructorName!.isNotEmpty)
                                           Text(
@@ -618,27 +662,32 @@ InputDecoration _attendanceInputDecoration(String label) {
   );
 }
 
-class _AddAttendanceDialog extends ConsumerStatefulWidget {
-  final List members;
+class AddAttendanceRecordDialog extends ConsumerStatefulWidget {
+  final List<Member> members;
   final String token;
   final WidgetRef ref;
-  final List memberTypes;
-  final dynamic initialMember;
-  const _AddAttendanceDialog({
+  final List<MemberType> memberTypes;
+  final bool isAdmin;
+  final List<int> instructorSalonIds;
+  final Member? initialMember;
+  const AddAttendanceRecordDialog({
     required this.members,
     required this.token,
     required this.ref,
     required this.memberTypes,
+    required this.isAdmin,
+    required this.instructorSalonIds,
     this.initialMember,
     Key? key,
   }) : super(key: key);
 
   @override
-  ConsumerState<_AddAttendanceDialog> createState() =>
-      _AddAttendanceDialogState();
+  ConsumerState<AddAttendanceRecordDialog> createState() =>
+      AddAttendanceRecordDialogState();
 }
 
-class _AddAttendanceDialogState extends ConsumerState<_AddAttendanceDialog> {
+class AddAttendanceRecordDialogState
+    extends ConsumerState<AddAttendanceRecordDialog> {
   int? _selectedMemberId;
   int? _selectedInstructorId;
   int? _currentUserId;
@@ -646,6 +695,9 @@ class _AddAttendanceDialogState extends ConsumerState<_AddAttendanceDialog> {
   DateTime _selectedDate = DateTime.now();
   TimeOfDay _selectedTime = TimeOfDay.now();
   bool _memberPreselected = false;
+  bool _isNoShow = false;
+  bool _isSaving = false;
+  String? _submissionError;
 
   @override
   void initState() {
@@ -653,8 +705,9 @@ class _AddAttendanceDialogState extends ConsumerState<_AddAttendanceDialog> {
     _currentUserId = parseSubscriptionPurchaseScopeIdentityFromAuthToken(
       widget.token,
     )?.userId;
-    if (widget.initialMember != null) {
-      _selectedMemberId = widget.initialMember.id;
+    final initialMember = widget.initialMember;
+    if (initialMember != null) {
+      _selectedMemberId = initialMember.id;
       _memberPreselected = true;
     }
   }
@@ -680,9 +733,11 @@ class _AddAttendanceDialogState extends ConsumerState<_AddAttendanceDialog> {
         _selectedInstructorId != null &&
         instructors.any((i) => int.tryParse(i.id) == _selectedInstructorId);
     final canSubmit =
-        !instructorsLoading &&
-        instructorsError == null &&
-        instructorSelectionValid;
+        !_isSaving &&
+        (_isNoShow ||
+            (!instructorsLoading &&
+                instructorsError == null &&
+                instructorSelectionValid));
     return AlertDialog(
       backgroundColor: AppDesignTokens.surface,
       title: Text(
@@ -711,7 +766,27 @@ class _AddAttendanceDialogState extends ConsumerState<_AddAttendanceDialog> {
               ),
             ),
             const SizedBox(height: 12),
-            if (instructorsLoading)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _isNoShow,
+              title: Text(
+                loc?.translate('noShow') ?? 'No-show',
+                style: AppTypography.body,
+              ),
+              onChanged: _isSaving
+                  ? null
+                  : (value) => setState(() {
+                      _isNoShow = value ?? false;
+                      _submissionError = null;
+                    }),
+            ),
+            if (_isNoShow)
+              Text(
+                loc?.translate('noShowExplanation') ??
+                    'One package lesson is deducted without instructor payout.',
+                style: AppTypography.caption,
+              )
+            else if (instructorsLoading)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Row(
@@ -776,98 +851,109 @@ class _AddAttendanceDialogState extends ConsumerState<_AddAttendanceDialog> {
                 if (picked != null) setState(() => _selectedDate = picked);
               },
             ),
-            ListTile(
-              title: Text(
-                '${_selectedTime.hour.toString().padLeft(2, '0')}:${_selectedTime.minute.toString().padLeft(2, '0')}',
-                style: AppTypography.body,
+            if (_submissionError != null)
+              Text(
+                _submissionError!,
+                style: AppTypography.caption.copyWith(
+                  color: AppDesignTokens.error,
+                ),
               ),
-              trailing: const Icon(Icons.access_time),
-              onTap: () async {
-                int tempHour = _selectedTime.hour;
-                int tempMinute = _selectedTime.minute;
-                await showModalBottomSheet(
-                  context: context,
-                  builder: (context) {
-                    return Container(
-                      height: 250,
-                      color: AppDesignTokens.surface,
-                      child: Column(
-                        children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: CupertinoPicker(
-                                    scrollController:
-                                        FixedExtentScrollController(
-                                          initialItem: tempHour,
-                                        ),
-                                    itemExtent: 32.0,
-                                    onSelectedItemChanged: (int value) {
-                                      tempHour = value;
-                                    },
-                                    children: List<Widget>.generate(24, (
-                                      int index,
-                                    ) {
-                                      return Center(
-                                        child: Text(
-                                          index.toString().padLeft(2, '0'),
-                                        ),
-                                      );
-                                    }),
+            if (!_isNoShow)
+              ListTile(
+                title: Text(
+                  '${_selectedTime.hour.toString().padLeft(2, '0')}:${_selectedTime.minute.toString().padLeft(2, '0')}',
+                  style: AppTypography.body,
+                ),
+                trailing: const Icon(Icons.access_time),
+                onTap: () async {
+                  int tempHour = _selectedTime.hour;
+                  int tempMinute = _selectedTime.minute;
+                  await showModalBottomSheet(
+                    context: context,
+                    builder: (context) {
+                      return Container(
+                        height: 250,
+                        color: AppDesignTokens.surface,
+                        child: Column(
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: CupertinoPicker(
+                                      scrollController:
+                                          FixedExtentScrollController(
+                                            initialItem: tempHour,
+                                          ),
+                                      itemExtent: 32.0,
+                                      onSelectedItemChanged: (int value) {
+                                        tempHour = value;
+                                      },
+                                      children: List<Widget>.generate(24, (
+                                        int index,
+                                      ) {
+                                        return Center(
+                                          child: Text(
+                                            index.toString().padLeft(2, '0'),
+                                          ),
+                                        );
+                                      }),
+                                    ),
                                   ),
-                                ),
-                                const Text(":", style: TextStyle(fontSize: 20)),
-                                Expanded(
-                                  child: CupertinoPicker(
-                                    scrollController:
-                                        FixedExtentScrollController(
-                                          initialItem: tempMinute,
-                                        ),
-                                    itemExtent: 32.0,
-                                    onSelectedItemChanged: (int value) {
-                                      tempMinute = value;
-                                    },
-                                    children: List<Widget>.generate(60, (
-                                      int index,
-                                    ) {
-                                      return Center(
-                                        child: Text(
-                                          index.toString().padLeft(2, '0'),
-                                        ),
-                                      );
-                                    }),
+                                  const Text(
+                                    ":",
+                                    style: TextStyle(fontSize: 20),
                                   ),
-                                ),
-                              ],
+                                  Expanded(
+                                    child: CupertinoPicker(
+                                      scrollController:
+                                          FixedExtentScrollController(
+                                            initialItem: tempMinute,
+                                          ),
+                                      itemExtent: 32.0,
+                                      onSelectedItemChanged: (int value) {
+                                        tempMinute = value;
+                                      },
+                                      children: List<Widget>.generate(60, (
+                                        int index,
+                                      ) {
+                                        return Center(
+                                          child: Text(
+                                            index.toString().padLeft(2, '0'),
+                                          ),
+                                        );
+                                      }),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                          CupertinoButton(
-                            child: Text(loc?.translate('set') ?? 'Set'),
-                            onPressed: () {
-                              setState(() {
-                                _selectedTime = TimeOfDay(
-                                  hour: tempHour,
-                                  minute: tempMinute,
-                                );
-                              });
-                              Navigator.of(context).pop();
-                            },
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
+                            CupertinoButton(
+                              child: Text(loc?.translate('set') ?? 'Set'),
+                              onPressed: () {
+                                setState(() {
+                                  _selectedTime = TimeOfDay(
+                                    hour: tempHour,
+                                    minute: tempMinute,
+                                  );
+                                });
+                                Navigator.of(context).pop();
+                              },
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
           ],
         ),
       ),
       actions: [
         OutlinedButton.icon(
           style: AppButtonStyles.secondary,
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: _isSaving ? null : () => Navigator.pop(context, false),
           icon: const Icon(AppIcons.close, size: 18),
           label: Text(loc?.translate('cancel') ?? 'Cancel'),
         ),
@@ -893,7 +979,7 @@ class _AddAttendanceDialogState extends ConsumerState<_AddAttendanceDialog> {
                         a.date.day == dateTime.day;
                   });
 
-                  if (hasSameDayAttendance) {
+                  if (!_isNoShow && hasSameDayAttendance) {
                     final confirmDuplicate = await showDialog<bool>(
                       context: context,
                       builder: (ctx) => AlertDialog(
@@ -913,7 +999,7 @@ class _AddAttendanceDialogState extends ConsumerState<_AddAttendanceDialog> {
                         ],
                       ),
                     );
-                    if (confirmDuplicate != true) {
+                    if (!context.mounted || confirmDuplicate != true) {
                       return;
                     }
                   }
@@ -931,8 +1017,10 @@ class _AddAttendanceDialogState extends ConsumerState<_AddAttendanceDialog> {
                     memberType = null;
                   }
                   final isCardBased = memberType?.isCardBased == true;
-                  if (member.remainingLessons <= 0 && !isCardBased) {
-                    if (mounted) {
+                  if (!_isNoShow &&
+                      member.remainingLessons <= 0 &&
+                      !isCardBased) {
+                    if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text('Kalan ders yok, yoklama alınamaz.'),
@@ -942,47 +1030,62 @@ class _AddAttendanceDialogState extends ConsumerState<_AddAttendanceDialog> {
                     }
                     return;
                   }
-                  int? selectedSalonId;
-                  if (member.assignedSalonIds is List &&
-                      member.assignedSalonIds.isNotEmpty) {
-                    if (member.assignedSalonIds.length == 1) {
-                      selectedSalonId = member.assignedSalonIds.first;
-                    } else {
-                      selectedSalonId = member.assignedSalonIds.first;
-                    }
-                  } else {
-                    selectedSalonId = null;
+                  final salonIds = member.assignedSalonIds
+                      .where(
+                        (id) =>
+                            !_isNoShow ||
+                            widget.isAdmin ||
+                            widget.instructorSalonIds.contains(id),
+                      )
+                      .toList();
+                  if (salonIds.isEmpty) {
+                    setState(() {
+                      _submissionError =
+                          loc?.translate('noShowNoSalon') ??
+                          'No eligible salon is assigned to this member.';
+                    });
+                    return;
                   }
                   final attendance = Attendance(
                     id: 0, // id will be set by backend
                     memberId: _selectedMemberId!,
-                    salonId: selectedSalonId!, // type fix: int? to int
+                    salonId: salonIds.first,
                     date: dateTime,
-                    instructorId: _selectedInstructorId,
+                    instructorId: _isNoShow ? null : _selectedInstructorId,
+                    kind: _isNoShow ? 'no_show' : 'completed',
                   );
                   print(
                     '[attendance] ADD SUBMIT memberId: ${attendance.memberId}, salonId: ${attendance.salonId}, date: ${attendance.date.toIso8601String()}',
                   );
+                  setState(() {
+                    _isSaving = true;
+                    _submissionError = null;
+                  });
                   final result = await widget.ref
                       .read(attendanceProvider.notifier)
                       .addAttendance(attendance, widget.token);
+                  if (!context.mounted) return;
                   if (result == null) {
                     Navigator.pop(context, true); // success
+                  } else if (_isNoShow) {
+                    setState(() {
+                      _isSaving = false;
+                      _submissionError = noShowFailureMessage(context, result);
+                    });
                   } else {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            actionFailureMessage(
-                              context,
-                              ActionFeedback.attendanceCreate,
-                              result,
-                            ),
+                    setState(() => _isSaving = false);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          actionFailureMessage(
+                            context,
+                            ActionFeedback.attendanceCreate,
+                            result,
                           ),
-                          backgroundColor: Colors.red,
                         ),
-                      );
-                    }
+                        backgroundColor: Colors.red,
+                      ),
+                    );
                   }
                 },
           icon: const Icon(AppIcons.save, size: 18),

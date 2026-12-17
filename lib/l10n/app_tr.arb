@@ -1,4 +1,13 @@
 {
+  "noShow": "Derse Katılmadı",
+  "noShowExplanation": "Paketinden bir ders düşülür; eğitmen ücreti oluşturulmaz.",
+  "noShowDuplicate": "Bu üye için seçilen tarihte zaten katılmama kaydı var.",
+  "noShowInsufficientLessons": "Üyenin kalan paket dersi bulunmuyor.",
+  "noShowPackageRequired": "Katılmama kaydı için ders paketi gerekir; kartlı üyelikler uygun değildir.",
+  "noShowNoSalon": "Bu üyeye atanmış uygun bir salon yok.",
+  "noShowCannotEdit": "Katılmama kayıtları düzenlenemez",
+  "noShowDeleteTitle": "Katılmama Kaydını Sil",
+  "noShowDeleteConfirm": "Katılmama kaydı silinsin ve bir paket dersi iade edilsin mi?",
   "reservationDetails": "Rezervasyon Detayları",
   "deleteReservation": "Rezervasyonu Sil",
   "deleteReservationConfirm": "Bu rezervasyonu silmek istediğinize emin misiniz?",
@@ -610,5 +619,17 @@
   "notificationSettingsSaveSuccess": "Bildirim ayarları kaydedildi.",
   "notificationSettingsSaveFailure": "Bildirim ayarları kaydedilemedi.",
   "invalidTimeFormat": "Geçerli bir saat girin (SS:DD, 24s)",
-  "valueOutOfRange": "%min ile %max arasında bir değer girin"
+  "valueOutOfRange": "%min ile %max arasında bir değer girin",
+  "staffAdminToggle": "Yönetici (Admin)",
+  "staffAdminToggleDescription": "Tüm operasyonel yetkilere sahip olur. Ders vermeye devam eder, seans ücretleri tanımlanır ve eğitmen seçiminde görünür.",
+  "staffAdminPermissionsNote": "Yöneticiler tüm sayfalara erişir; yetki seçimi gerekmez.",
+  "staffAdminBadge": "Yönetici",
+  "staffOwnerBadge": "Stüdyo Sahibi",
+  "staffAdminOnlyOwnerCanDelete": "Yönetici hesaplarını yalnızca stüdyo sahibi silebilir.",
+  "feedbackReasonOwnerRequired": "Bu işlemi yalnızca stüdyo sahibi yapabilir.",
+  "feedbackReasonAdminRequired": "Bu işlem için yönetici rolü gerekir.",
+  "feedbackReasonOwnerProtected": "Stüdyo sahibi hesabı değiştirilemez veya silinemez.",
+  "feedbackReasonForbidden": "Bu işlem için yetkiniz yok.",
+  "attendanceHistory": "Yoklama Geçmişi",
+  "view": "Görüntüle"
 }

@@ -181,7 +181,13 @@ class _MemberAttendancesPageState extends ConsumerState<MemberAttendancesPage> {
           child: ListTile(
             title: Text(_date(item.date)),
             subtitle: Text(
-              [item.salonName, item.instructorName]
+              [
+                    if (item.isNoShow)
+                      AppLocalizations.of(context)?.translate('noShow') ??
+                          'No-show',
+                    item.salonName,
+                    item.instructorName,
+                  ]
                   .whereType<String>()
                   .where((value) => value.isNotEmpty)
                   .join(' - '),

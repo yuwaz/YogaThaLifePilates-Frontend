@@ -25,6 +25,7 @@ import '../widgets/notification_settings_section.dart';
 import '../widgets/subscription_settings_section.dart';
 import '../theme/app_design_tokens.dart';
 import '../utils/action_feedback.dart';
+import '../utils/staff_access.dart';
 import 'login_page.dart';
 
 // Predefined member type colors (must match requirements)
@@ -240,6 +241,22 @@ class _AccountSectionState extends ConsumerState<_AccountSection> {
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic>) {
+          if (!mounted) return;
+          // Keep the in-memory session aligned with the server (the owner may
+          // have changed this user's role/permissions since login).
+          final refreshedRole = decoded['role']?.toString() ?? '';
+          if (refreshedRole.trim().isNotEmpty) {
+            await ref
+                .read(authProvider.notifier)
+                .applyRefreshedProfile(
+                  role: refreshedRole,
+                  assignedSalonIds: parseAssignedSalonIds(
+                    decoded['assignedSalonIds'],
+                  ),
+                  permissions: parseStaffPermissions(decoded['permissions']),
+                  isStudioOwner: parseStudioOwnerFlag(decoded['isStudioOwner']),
+                );
+          }
           if (!mounted) return;
           setState(() {
             _profile = decoded;
@@ -571,6 +588,10 @@ class _InstructorsSection extends ConsumerWidget {
     final instructorsState = ref.watch(instructorsProvider);
     final instructorsNotifier = ref.read(instructorsProvider.notifier);
     final salonsState = ref.watch(salonsProvider);
+    final access = StaffAccess.resolve(
+      ref.watch(authProvider),
+      instructorsState.instructors,
+    );
 
     // Only run fetchInstructors after first build, once per widget lifecycle
     // ignore: use_build_context_synchronously
@@ -606,6 +627,20 @@ class _InstructorsSection extends ConsumerWidget {
                         )
                         .map((s) => s.name)
                         .join(', ');
+                    final isOwnerAccount = access.isOwnerAccount(instructor);
+                    final roleBadge = isOwnerAccount
+                        ? (loc?.translate('staffOwnerBadge') ?? 'Stüdyo Sahibi')
+                        : instructor.isAdmin
+                        ? (loc?.translate('staffAdminBadge') ?? 'Yönetici')
+                        : null;
+                    final canEdit = access.canEditStaff(instructor);
+                    final canResetPassword = access.canResetStaffPassword(
+                      instructor,
+                    );
+                    final canDelete = access.canDeleteStaff(instructor);
+                    final canEditOwnerFees = access.canEditOwnerFees(
+                      instructor,
+                    );
                     return Card(
                       color: AppDesignTokens.surface,
                       margin: const EdgeInsets.symmetric(
@@ -617,177 +652,224 @@ class _InstructorsSection extends ConsumerWidget {
                         side: const BorderSide(color: AppDesignTokens.border),
                       ),
                       child: ListTile(
-                        title: Text(
-                          instructor.username,
-                          style: AppTypography.cardTitle,
+                        title: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                instructor.username,
+                                style: AppTypography.cardTitle,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (roleBadge != null) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppDesignTokens.backgroundSecondary,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: AppDesignTokens.border,
+                                  ),
+                                ),
+                                child: Text(
+                                  roleBadge,
+                                  style: AppTypography.label,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                         subtitle: Text(
                           'Salonlar: $assignedSalons\nGrup: ${_formatFee(instructor.groupSessionFee)} | Bireysel: ${_formatFee(instructor.individualSessionFee)}',
                           style: AppTypography.caption,
                         ),
                         isThreeLine: false,
-                        // The studio owner is returned by the instructor
-                        // endpoint but must not expose instructor management
-                        // actions (edit rewrites role, delete, password reset).
-                        trailing: instructor.role != 'instructor'
-                            ? IconButton(
-                                style: AppButtonStyles.compactIcon,
-                                icon: const Icon(Icons.payments_outlined),
-                                tooltip:
-                                    loc?.translate('editInstructorFees') ??
-                                    'Eğitmen Ücretlerini Düzenle',
-                                onPressed: () {
-                                  _showInstructorFeesDialog(
-                                    context,
-                                    ref,
-                                    instructor: instructor,
-                                  );
-                                },
-                              )
+                        // Owner account: fee-only edit, and only for the owner
+                        // (backend rejects everything else with 403/400).
+                        // Admin accounts: role changes/deletion are owner-only;
+                        // ordinary instructors never manage admin accounts.
+                        trailing: isOwnerAccount
+                            ? (canEditOwnerFees
+                                  ? IconButton(
+                                      style: AppButtonStyles.compactIcon,
+                                      icon: const Icon(Icons.payments_outlined),
+                                      tooltip:
+                                          loc?.translate(
+                                            'editInstructorFees',
+                                          ) ??
+                                          'Eğitmen Ücretlerini Düzenle',
+                                      onPressed: () {
+                                        _showInstructorFeesDialog(
+                                          context,
+                                          ref,
+                                          instructor: instructor,
+                                        );
+                                      },
+                                    )
+                                  : null)
+                            : (!canEdit && !canResetPassword && !canDelete)
+                            ? null
                             : Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  IconButton(
-                                    style: AppButtonStyles.compactIcon,
-                                    icon: const Icon(AppIcons.edit),
-                                    onPressed: () {
-                                      _showInstructorDialog(
-                                        context,
-                                        ref,
-                                        salonsState.salons,
-                                        instructor: instructor,
-                                      );
-                                    },
-                                  ),
-                                  IconButton(
-                                    style: AppButtonStyles.compactIcon,
-                                    icon: const Icon(Icons.lock_reset),
-                                    tooltip:
-                                        loc?.translate(
-                                          'resetInstructorPassword',
-                                        ) ??
-                                        'Reset Password',
-                                    onPressed: () {
-                                      _showResetInstructorPasswordDialog(
-                                        context,
-                                        ref,
-                                        instructor: instructor,
-                                      );
-                                    },
-                                  ),
-                                  IconButton(
-                                    color: AppDesignTokens.destructive,
-                                    icon: const Icon(AppIcons.delete),
-                                    onPressed: () async {
-                                      final confirmed = await showDialog<bool>(
-                                        context: context,
-                                        builder: (context) => AlertDialog(
-                                          backgroundColor:
-                                              AppDesignTokens.surface,
-                                          title: const Text(
-                                            'Delete Instructor',
-                                            style: AppTypography.sectionTitle,
-                                          ),
-                                          content: const Text(
-                                            'Are you sure you want to delete this instructor?',
-                                            style: AppTypography.body,
-                                          ),
-                                          actions: [
-                                            OutlinedButton.icon(
-                                              style: AppButtonStyles.secondary,
-                                              onPressed: () =>
-                                                  Navigator.pop(context, false),
-                                              icon: const Icon(
-                                                AppIcons.close,
-                                                size: 18,
-                                              ),
-                                              label: const Text('Cancel'),
+                                  if (canEdit)
+                                    IconButton(
+                                      style: AppButtonStyles.compactIcon,
+                                      icon: const Icon(AppIcons.edit),
+                                      onPressed: () {
+                                        showStaffMemberDialog(
+                                          context,
+                                          ref,
+                                          salonsState.salons,
+                                          instructor: instructor,
+                                          access: access,
+                                        );
+                                      },
+                                    ),
+                                  if (canResetPassword)
+                                    IconButton(
+                                      style: AppButtonStyles.compactIcon,
+                                      icon: const Icon(Icons.lock_reset),
+                                      tooltip:
+                                          loc?.translate(
+                                            'resetInstructorPassword',
+                                          ) ??
+                                          'Reset Password',
+                                      onPressed: () {
+                                        _showResetInstructorPasswordDialog(
+                                          context,
+                                          ref,
+                                          instructor: instructor,
+                                        );
+                                      },
+                                    ),
+                                  if (canDelete)
+                                    IconButton(
+                                      color: AppDesignTokens.destructive,
+                                      icon: const Icon(AppIcons.delete),
+                                      onPressed: () async {
+                                        final confirmed = await showDialog<bool>(
+                                          context: context,
+                                          builder: (context) => AlertDialog(
+                                            backgroundColor:
+                                                AppDesignTokens.surface,
+                                            title: const Text(
+                                              'Delete Instructor',
+                                              style: AppTypography.sectionTitle,
                                             ),
-                                            ElevatedButton.icon(
-                                              style:
-                                                  AppButtonStyles.destructive,
-                                              onPressed: () =>
-                                                  Navigator.pop(context, true),
-                                              icon: const Icon(
-                                                AppIcons.delete,
-                                                size: 18,
-                                              ),
-                                              label: const Text('Delete'),
+                                            content: const Text(
+                                              'Are you sure you want to delete this instructor?',
+                                              style: AppTypography.body,
                                             ),
-                                          ],
-                                        ),
-                                      );
-                                      if (confirmed == true) {
-                                        final token = await ref
-                                            .read(instructorsProvider.notifier)
-                                            .getToken();
-                                        if (token == null) {
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  actionFailureMessage(
-                                                    context,
-                                                    ActionFeedback
-                                                        .instructorDelete,
-                                                    'no auth token',
+                                            actions: [
+                                              OutlinedButton.icon(
+                                                style:
+                                                    AppButtonStyles.secondary,
+                                                onPressed: () => Navigator.pop(
+                                                  context,
+                                                  false,
+                                                ),
+                                                icon: const Icon(
+                                                  AppIcons.close,
+                                                  size: 18,
+                                                ),
+                                                label: const Text('Cancel'),
+                                              ),
+                                              ElevatedButton.icon(
+                                                style:
+                                                    AppButtonStyles.destructive,
+                                                onPressed: () => Navigator.pop(
+                                                  context,
+                                                  true,
+                                                ),
+                                                icon: const Icon(
+                                                  AppIcons.delete,
+                                                  size: 18,
+                                                ),
+                                                label: const Text('Delete'),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (confirmed == true) {
+                                          final token = await ref
+                                              .read(
+                                                instructorsProvider.notifier,
+                                              )
+                                              .getToken();
+                                          if (token == null) {
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    actionFailureMessage(
+                                                      context,
+                                                      ActionFeedback
+                                                          .instructorDelete,
+                                                      'no auth token',
+                                                    ),
+                                                  ),
+                                                  backgroundColor: Colors.red,
+                                                ),
+                                              );
+                                            }
+                                            return;
+                                          }
+                                          await ref
+                                              .read(
+                                                instructorsProvider.notifier,
+                                              )
+                                              .deleteInstructor(
+                                                token,
+                                                instructor.id,
+                                              );
+                                          final err = ref
+                                              .read(instructorsProvider)
+                                              .error;
+                                          if (err == null) {
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    actionSuccessMessage(
+                                                      context,
+                                                      ActionFeedback
+                                                          .instructorDelete,
+                                                    ),
                                                   ),
                                                 ),
-                                                backgroundColor: Colors.red,
-                                              ),
-                                            );
+                                              );
+                                            }
+                                          } else {
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    actionFailureMessage(
+                                                      context,
+                                                      ActionFeedback
+                                                          .instructorDelete,
+                                                      err,
+                                                    ),
+                                                  ),
+                                                  backgroundColor: Colors.red,
+                                                ),
+                                              );
+                                            }
                                           }
-                                          return;
                                         }
-                                        await ref
-                                            .read(instructorsProvider.notifier)
-                                            .deleteInstructor(
-                                              token,
-                                              instructor.id,
-                                            );
-                                        final err = ref
-                                            .read(instructorsProvider)
-                                            .error;
-                                        if (err == null) {
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  actionSuccessMessage(
-                                                    context,
-                                                    ActionFeedback
-                                                        .instructorDelete,
-                                                  ),
-                                                ),
-                                              ),
-                                            );
-                                          }
-                                        } else {
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  actionFailureMessage(
-                                                    context,
-                                                    ActionFeedback
-                                                        .instructorDelete,
-                                                    err,
-                                                  ),
-                                                ),
-                                                backgroundColor: Colors.red,
-                                              ),
-                                            );
-                                          }
-                                        }
-                                      }
-                                    },
-                                  ),
+                                      },
+                                    ),
                                 ],
                               ),
                       ),
@@ -805,8 +887,12 @@ class _InstructorsSection extends ConsumerWidget {
             backgroundColor: AppDesignTokens.primaryAction,
             foregroundColor: AppDesignTokens.primaryActionForeground,
             key: const ValueKey('addInstructorFab'),
-            onPressed: () =>
-                _showInstructorDialog(context, ref, salonsState.salons),
+            onPressed: () => showStaffMemberDialog(
+              context,
+              ref,
+              salonsState.salons,
+              access: access,
+            ),
             child: const Icon(AppIcons.create),
             tooltip: 'Eğitmen Ekle',
           ),
@@ -842,12 +928,17 @@ final Set<String> kValidPermissionKeys = {
   'settings',
 };
 
-void _showInstructorDialog(
+/// Staff create/edit dialog. The "Yönetici (Admin)" toggle is only rendered
+/// when [access] belongs to the studio owner; everyone else keeps the stored
+/// role untouched.
+void showStaffMemberDialog(
   BuildContext context,
   WidgetRef ref,
   List<Salon> salons, {
   model.Instructor? instructor,
+  required StaffAccess access,
 }) {
+  final loc = AppLocalizations.of(context);
   final formKey = GlobalKey<FormState>();
   final usernameController = TextEditingController(
     text: instructor?.username ?? '',
@@ -876,6 +967,9 @@ void _showInstructorDialog(
       )
       .toList();
   final isEdit = instructor != null;
+  // The stored role is always preserved; only the owner may change it.
+  final canToggleAdmin = access.canToggleAdminRole;
+  bool isAdminRole = instructor?.isAdmin ?? false;
 
   showDialog(
     context: context,
@@ -906,6 +1000,27 @@ void _showInstructorDialog(
                     obscureText: true,
                     validator: (v) =>
                         v == null || v.trim().isEmpty ? 'Enter password' : null,
+                  ),
+                ],
+                if (canToggleAdmin) ...[
+                  const SizedBox(height: 8),
+                  SwitchListTile.adaptive(
+                    key: const ValueKey('staffAdminToggle'),
+                    value: isAdminRole,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      loc?.translate('staffAdminToggle') ?? 'Yönetici (Admin)',
+                      style: AppTypography.bodyStrong,
+                    ),
+                    subtitle: Text(
+                      loc?.translate('staffAdminToggleDescription') ??
+                          'Tüm operasyonel yetkilere sahip olur. Ders vermeye devam eder, seans ücretleri tanımlanır ve eğitmen seçiminde görünür.',
+                      style: AppTypography.caption,
+                    ),
+                    onChanged: (value) {
+                      isAdminRole = value;
+                      (context as Element).markNeedsBuild();
+                    },
                   ),
                 ],
                 const SizedBox(height: 16),
@@ -970,30 +1085,41 @@ void _showInstructorDialog(
                   ),
                 ),
                 const SizedBox(height: 16),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('Yetkiler', style: AppTypography.bodyStrong),
-                ),
-                ...kInstructorPermissionOptions.map(
-                  (opt) => CheckboxListTile(
-                    value: permissions.contains(opt['key']),
-                    title: Text(
-                      opt['label'] ?? opt['key']!,
-                      style: AppTypography.body,
+                if (isAdminRole)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      loc?.translate('staffAdminPermissionsNote') ??
+                          'Yöneticiler tüm sayfalara erişir; yetki seçimi gerekmez.',
+                      style: AppTypography.caption,
                     ),
-                    onChanged: (checked) {
-                      final key = opt['key']!;
-                      if (checked == true) {
-                        if (!permissions.contains(key)) permissions.add(key);
-                      } else {
-                        permissions.remove(key);
-                      }
-                      (context as Element).markNeedsBuild();
-                    },
-                    controlAffinity: ListTileControlAffinity.leading,
-                    dense: true,
+                  )
+                else ...[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Yetkiler', style: AppTypography.bodyStrong),
                   ),
-                ),
+                  ...kInstructorPermissionOptions.map(
+                    (opt) => CheckboxListTile(
+                      value: permissions.contains(opt['key']),
+                      title: Text(
+                        opt['label'] ?? opt['key']!,
+                        style: AppTypography.body,
+                      ),
+                      onChanged: (checked) {
+                        final key = opt['key']!;
+                        if (checked == true) {
+                          if (!permissions.contains(key)) permissions.add(key);
+                        } else {
+                          permissions.remove(key);
+                        }
+                        (context as Element).markNeedsBuild();
+                      },
+                      controlAffinity: ListTileControlAffinity.leading,
+                      dense: true,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1010,7 +1136,9 @@ void _showInstructorDialog(
             onPressed: () async {
               try {
                 if (!formKey.currentState!.validate()) return;
-                if (selectedSalonIds.isEmpty) {
+                // Admins bypass page permissions and may teach without a
+                // salon assignment; instructors still need both.
+                if (!isAdminRole && selectedSalonIds.isEmpty) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
@@ -1023,7 +1151,7 @@ void _showInstructorDialog(
                   );
                   return;
                 }
-                if (permissions.isEmpty) {
+                if (!isAdminRole && permissions.isEmpty) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
@@ -1067,9 +1195,17 @@ void _showInstructorDialog(
                   permissions: normalizedPermissions,
                   groupSessionFee: groupSessionFee,
                   individualSessionFee: individualSessionFee,
+                  // Non-owners cannot change roles: keep the stored role on
+                  // edit and always create instructors.
+                  role: canToggleAdmin
+                      ? (isAdminRole ? kStaffRoleAdmin : kStaffRoleInstructor)
+                      : (instructor?.role ?? kStaffRoleInstructor),
                 );
                 if (isEdit) {
-                  await instructorsNotifier.updateInstructor(newInstructor);
+                  await instructorsNotifier.updateInstructor(
+                    newInstructor,
+                    includeRole: canToggleAdmin,
+                  );
                 } else {
                   await instructorsNotifier.addInstructor(newInstructor);
                 }
@@ -1265,6 +1401,7 @@ void _showResetInstructorPasswordDialog(
                             .resetInstructorPassword(
                               instructorId: instructor.id,
                               newPassword: newPasswordController.text.trim(),
+                              role: instructor.role,
                             );
                         final err = ref.read(instructorsProvider).error;
                         setDialogState(() => isSubmitting = false);

@@ -12,6 +12,9 @@ class Instructor {
   /// Backend role of the returned user; the studio owner is returned as `admin`.
   final String role;
 
+  /// Explicit owner flag if the backend ever returns one; null when absent.
+  final bool? isStudioOwner;
+
   Instructor({
     required this.id,
     required this.username,
@@ -21,7 +24,43 @@ class Instructor {
     this.groupSessionFee = 0,
     this.individualSessionFee = 0,
     this.role = 'instructor',
+    this.isStudioOwner,
   });
+
+  bool get isAdmin => role == 'admin';
+
+  Instructor copyWith({
+    String? id,
+    String? username,
+    String? password,
+    List<int>? assignedSalonIds,
+    List<String>? permissions,
+    double? groupSessionFee,
+    double? individualSessionFee,
+    String? role,
+  }) {
+    return Instructor(
+      id: id ?? this.id,
+      username: username ?? this.username,
+      password: password ?? this.password,
+      assignedSalonIds: assignedSalonIds ?? this.assignedSalonIds,
+      permissions: permissions ?? this.permissions,
+      groupSessionFee: groupSessionFee ?? this.groupSessionFee,
+      individualSessionFee: individualSessionFee ?? this.individualSessionFee,
+      role: role ?? this.role,
+      isStudioOwner: isStudioOwner,
+    );
+  }
+
+  /// Only the authoritative `isStudioOwner` key is honoured; absent → null,
+  /// anything other than an explicit true → false.
+  static bool? _parseOwnerFlag(Map<String, dynamic> json) {
+    if (!json.containsKey('isStudioOwner')) return null;
+    final raw = json['isStudioOwner'];
+    if (raw is bool) return raw;
+    if (raw is String) return raw.trim().toLowerCase() == 'true';
+    return false;
+  }
 
   static double _parseFee(dynamic rawFee) {
     if (rawFee == null) return 0;
@@ -82,6 +121,7 @@ class Instructor {
       groupSessionFee: groupSessionFee,
       individualSessionFee: individualSessionFee,
       role: (json['role'] ?? 'instructor').toString(),
+      isStudioOwner: _parseOwnerFlag(json),
     );
   }
 
@@ -90,6 +130,7 @@ class Instructor {
       'id': id,
       'username': username,
       'password': password,
+      'role': role,
       'assignedSalonIds': assignedSalonIds,
       'permissions': permissions,
       'groupSessionFee': groupSessionFee,

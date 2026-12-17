@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/reports_provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/main_navigation_provider.dart';
 import '../providers/member_provider.dart';
 import '../providers/salons_provider.dart';
 import '../l10n/app_localizations.dart';
@@ -12,14 +13,35 @@ import '../widgets/notification_bell_button.dart';
 import 'manual_card_usage_history_page.dart';
 import '../theme/app_design_tokens.dart';
 
+/// Resolves the effective report range: quick ranges are re-anchored to
+/// [now] on every refresh (so "today" survives midnight), while a custom
+/// picker range ([quickRange] == null) is preserved as selected.
+DateTimeRange? resolveReportDateRange({
+  required String? quickRange,
+  required DateTimeRange? customRange,
+  required DateTime now,
+}) {
+  if (quickRange != null) {
+    return _ReportsPageState._rangeForQuickRange(quickRange, now);
+  }
+  return customRange;
+}
+
 class ReportsPage extends ConsumerStatefulWidget {
-  const ReportsPage({super.key});
+  /// Active-tab key published by MainPage; the page only fetches while shown.
+  static const String navKey = 'reports';
+
+  /// Injectable clock for quick-range anchoring (tests).
+  final DateTime Function() clock;
+
+  const ReportsPage({super.key, this.clock = DateTime.now});
 
   @override
   ConsumerState<ReportsPage> createState() => _ReportsPageState();
 }
 
-class _ReportsPageState extends ConsumerState<ReportsPage> {
+class _ReportsPageState extends ConsumerState<ReportsPage>
+    with WidgetsBindingObserver {
   static const String _cardActionAdd = 'add';
   static const String _cardActionHistory = 'history';
 
@@ -137,35 +159,89 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
     }
   }
 
+  /// True once report inputs changed (or never loaded) and a fetch is owed
+  /// the next time the page is visible.
+  bool _stale = true;
+  int _inFlight = 0;
+  // Set when an invalidation arrives mid-request so the mutation is never
+  // lost: exactly one follow-up fetch runs after in-flight requests settle.
+  bool _refreshQueued = false;
+  int _memberCountSeq = 0;
+
+  bool get _isVisible => ref.read(activeMainTabProvider) == ReportsPage.navKey;
+
+  /// Invalidation path: refresh now if visible (coalescing with any
+  /// in-flight request), otherwise owe a refresh for the next visit.
+  void _refreshIfVisible() {
+    _stale = true;
+    if (!_isVisible) return;
+    if (_inFlight > 0) {
+      _refreshQueued = true;
+      return;
+    }
+    _refreshReports();
+  }
+
+  /// Direct path (first visit, filters, pull-to-refresh). Always issues a
+  /// request; superseded responses are discarded by ReportsNotifier.
   Future<void> _refreshReports() async {
     final auth = ref.read(authProvider);
     final token = auth.token;
-    if (token == null || _dateRange == null) return;
-    final mode = _rangeType;
-    final selectedSalonId = _selectedSalonId;
-    final startDate = _dateRange!.start;
-    final endDate = _dateRange!.end;
-    await Future.wait([
-      ref
-          .read(reportsProvider.notifier)
-          .fetchReports(
-            token: token,
-            rangeType: mode,
-            startDate: startDate,
-            endDate: endDate,
-            salonId: selectedSalonId,
-          ),
-      _refreshMemberCounts(),
-    ]);
+    if (token == null) return;
+    final session = auth.sessionGeneration;
+    // Quick ranges re-anchor to "now" so a page left open across midnight
+    // doesn't keep querying yesterday; custom ranges stay as picked.
+    final range = resolveReportDateRange(
+      quickRange: _quickRange,
+      customRange: _dateRange,
+      now: widget.clock(),
+    );
+    if (range == null) return;
+    if (_dateRange != range) {
+      _dateRange = range;
+      if (mounted) setState(() {});
+    }
+    _stale = false;
+    _inFlight++;
+    try {
+      await Future.wait([
+        ref
+            .read(reportsProvider.notifier)
+            .fetchReports(
+              token: token,
+              rangeType: _rangeType,
+              startDate: range.start,
+              endDate: range.end,
+              salonId: _selectedSalonId,
+            ),
+        _refreshMemberCounts(),
+      ]);
+    } finally {
+      _inFlight--;
+    }
+    if (!mounted || _inFlight > 0) return;
+    if (ref.read(authProvider).sessionGeneration != session) return;
+    if (_refreshQueued) {
+      _refreshQueued = false;
+      await _refreshReports();
+    }
   }
 
   Future<void> _refreshMemberCounts() async {
     final auth = ref.read(authProvider);
     final token = auth.token;
     if (token == null) return;
+    final seq = ++_memberCountSeq;
+    final session = auth.sessionGeneration;
     await ref.read(memberProvider.notifier).fetchAllMembers(token);
+    // Discard if disposed, superseded by a newer count request, or the
+    // session changed while awaiting.
+    if (!mounted ||
+        seq != _memberCountSeq ||
+        ref.read(authProvider).sessionGeneration != session) {
+      return;
+    }
     final members = ref.read(memberProvider).members;
-    if (!mounted) return;
     setState(() {
       _activeMemberCount = members.where((member) => member.isActive).length;
       _passiveMemberCount = members.where((member) => !member.isActive).length;
@@ -175,31 +251,42 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _rangeType = _apiModeForQuickRange(_quickRange!);
-    _dateRange = _rangeForQuickRange(_quickRange!, DateTime.now());
+    _dateRange = _rangeForQuickRange(_quickRange!, widget.clock());
+    // Lazy: the first fetch happens when the tab first becomes visible (see
+    // the activeMainTabProvider listener in build), not at app start.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final auth = ref.read(authProvider);
-      final token = auth.token;
-      if (token == null || _dateRange == null) return;
-      final mode = _rangeType;
-      final selectedSalonId = _selectedSalonId;
-      final startDate = _dateRange!.start;
-      final endDate = _dateRange!.end;
-      ref
-          .read(reportsProvider.notifier)
-          .fetchReports(
-            token: token,
-            rangeType: mode,
-            startDate: startDate,
-            endDate: endDate,
-            salonId: selectedSalonId,
-          );
-      _refreshMemberCounts();
+      if (!mounted) return;
+      if (_isVisible && _stale) _refreshReports();
     });
   }
 
   @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Returning to the app may cross a day boundary or follow changes made
+    // elsewhere; refresh once if visible, else on next visit.
+    if (state == AppLifecycleState.resumed) {
+      _refreshIfVisible();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    ref.listen<int>(reportsInvalidationProvider, (_, _) {
+      _refreshIfVisible();
+    });
+    ref.listen<String?>(activeMainTabProvider, (previous, next) {
+      if (next == ReportsPage.navKey && previous != next && _stale) {
+        _refreshReports();
+      }
+    });
     final loc = AppLocalizations.of(context);
     final auth = ref.watch(authProvider);
     final isAdmin = auth.role == 'admin';
@@ -382,7 +469,7 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
             setState(() {
               _quickRange = val;
               _rangeType = _apiModeForQuickRange(val);
-              _dateRange = _rangeForQuickRange(val, DateTime.now());
+              _dateRange = _rangeForQuickRange(val, widget.clock());
             });
             _refreshReports();
           },
@@ -894,7 +981,6 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
     );
 
     if (created == true) {
-      await _refreshReports();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -909,10 +995,7 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
 
   Future<void> _openManualCardUsageHistory() async {
     await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            ManualCardUsageHistoryPage(onManualUsageChanged: _refreshReports),
-      ),
+      MaterialPageRoute(builder: (_) => const ManualCardUsageHistoryPage()),
     );
   }
 

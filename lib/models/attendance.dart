@@ -7,6 +7,12 @@ class Attendance {
   final bool deleted;
   final int? instructorId;
   final String? instructorName;
+  final String kind;
+  final String? noShowLocalDate;
+
+  bool get isNoShow => kind == 'no_show';
+  DateTime get displayDate =>
+      isNoShow ? DateTime.tryParse(noShowLocalDate ?? '') ?? date : date;
 
   Attendance({
     required this.id,
@@ -17,6 +23,8 @@ class Attendance {
     this.deleted = false,
     this.instructorId,
     this.instructorName,
+    this.kind = 'completed',
+    this.noShowLocalDate,
   });
 
   static int? _parseIntId(dynamic value) {
@@ -46,6 +54,8 @@ class Attendance {
       deleted: json['deleted'] ?? false,
       instructorId: instructorId,
       instructorName: instructorName,
+      kind: json['kind']?.toString() ?? 'completed',
+      noShowLocalDate: json['noShowLocalDate']?.toString(),
     );
   }
 
@@ -59,6 +69,8 @@ class Attendance {
       'deleted': deleted,
       'instructorId': instructorId,
       'instructorName': instructorName,
+      'kind': kind,
+      'noShowLocalDate': noShowLocalDate,
     };
   }
 }

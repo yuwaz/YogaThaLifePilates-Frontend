@@ -10,9 +10,7 @@ import '../theme/app_design_tokens.dart';
 import '../utils/action_feedback.dart';
 
 class ManualCardUsageHistoryPage extends ConsumerStatefulWidget {
-  final Future<void> Function()? onManualUsageChanged;
-
-  const ManualCardUsageHistoryPage({super.key, this.onManualUsageChanged});
+  const ManualCardUsageHistoryPage({super.key});
 
   @override
   ConsumerState<ManualCardUsageHistoryPage> createState() =>
@@ -85,10 +83,6 @@ class _ManualCardUsageHistoryPageState
     await ref
         .read(manualCardUsageProvider.notifier)
         .fetchManualCardUsages(token);
-
-    if (widget.onManualUsageChanged != null) {
-      await widget.onManualUsageChanged!();
-    }
 
     if (!mounted || !_scrollController.hasClients) return;
 

@@ -17,6 +17,10 @@ import 'member_measurement_history_page.dart';
 import 'member_measurement_dialog.dart';
 import '../l10n/app_localizations.dart';
 import '../providers/member_provider.dart';
+import '../providers/reports_provider.dart';
+import '../utils/staff_access.dart';
+import 'member_attendance_details_page.dart';
+import 'member_payment_details_page.dart';
 import '../providers/member_types_provider.dart';
 import '../theme/app_design_tokens.dart';
 import '../utils/action_feedback.dart';
@@ -195,6 +199,8 @@ class _MemberDetailPageState extends ConsumerState<MemberDetailPage> {
       );
       if (response.statusCode == 200 || response.statusCode == 204) {
         clearSubscriptionEnforcementSignal(ref.read);
+        // Raw HTTP path bypasses memberProvider, so signal reports here.
+        markReportsStale(ref.read);
         await fetchDetail();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -243,8 +249,9 @@ class _MemberDetailPageState extends ConsumerState<MemberDetailPage> {
     if (pkg is! Map) return;
     final loc = AppLocalizations.of(context);
     final assignedId = pkg['id'];
-    final parsedAssignedId =
-        assignedId is int ? assignedId : int.tryParse(assignedId?.toString() ?? '');
+    final parsedAssignedId = assignedId is int
+        ? assignedId
+        : int.tryParse(assignedId?.toString() ?? '');
     if (parsedAssignedId == null) return;
 
     num? parseNum(dynamic raw) =>
@@ -256,8 +263,8 @@ class _MemberDetailPageState extends ConsumerState<MemberDetailPage> {
     final discountTypeRaw = pkg['discountType']?.toString();
     final String discountType =
         (discountTypeRaw == 'amount' || discountTypeRaw == 'percent')
-            ? discountTypeRaw!
-            : 'none';
+        ? discountTypeRaw!
+        : 'none';
     final discountValue = parseNum(pkg['discountValue'])?.toDouble();
 
     final result = await showDialog<EditAssignedPackageResult>(
@@ -281,7 +288,8 @@ class _MemberDetailPageState extends ConsumerState<MemberDetailPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              loc?.translate('lessonPackageUpdated') ?? 'Lesson package updated',
+              loc?.translate('lessonPackageUpdated') ??
+                  'Lesson package updated',
             ),
           ),
         );
@@ -366,6 +374,36 @@ class _MemberDetailPageState extends ConsumerState<MemberDetailPage> {
         );
       }
     }
+  }
+
+  /// Pushes a history page and refreshes the detail afterwards so remaining
+  /// lessons / balance reflect records added there.
+  Future<void> _openHistoryPage(Widget page) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+    if (!mounted) return;
+    await fetchDetail();
+  }
+
+  Future<void> _openAttendanceHistory() {
+    final member = memberDetail ?? widget.member;
+    return _openHistoryPage(
+      MemberAttendanceDetailsPage(
+        memberId: member.id,
+        memberName: member.name,
+        token: widget.token,
+      ),
+    );
+  }
+
+  Future<void> _openPaymentHistory() {
+    final member = memberDetail ?? widget.member;
+    return _openHistoryPage(
+      MemberPaymentDetailsPage(
+        memberId: member.id,
+        memberName: member.name,
+        token: widget.token,
+      ),
+    );
   }
 
   Future<void> _openMeasurementHistoryPage() async {
@@ -611,8 +649,11 @@ class _MemberDetailPageState extends ConsumerState<MemberDetailPage> {
     required String label,
     required String value,
     Color? valueColor,
+    VoidCallback? onTap,
+    Key? key,
   }) {
-    return Container(
+    final card = Container(
+      key: key,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppDesignTokens.surface,
@@ -644,6 +685,12 @@ class _MemberDetailPageState extends ConsumerState<MemberDetailPage> {
                   ),
                 ),
               ),
+              if (onTap != null)
+                const Icon(
+                  Icons.chevron_right,
+                  size: 18,
+                  color: AppDesignTokens.textSecondary,
+                ),
             ],
           ),
           const SizedBox(height: 8),
@@ -660,13 +707,24 @@ class _MemberDetailPageState extends ConsumerState<MemberDetailPage> {
         ],
       ),
     );
+    if (onTap == null) return card;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: card,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context);
     final member = memberDetail ?? widget.member;
-    final isAdmin = (ref.watch(authProvider).role ?? '').trim() == 'admin';
+    final auth = ref.watch(authProvider);
+    final isAdmin = isStaffAdminRole(auth.role);
     final memberTypesState = ref.watch(memberTypesProvider);
     final memberTypeMap = {
       for (final mt in memberTypesState.memberTypes) mt.id: mt,
@@ -867,6 +925,25 @@ class _MemberDetailPageState extends ConsumerState<MemberDetailPage> {
                     value: memberTypeDisplayName,
                     valueColor: memberTypeColor,
                   ),
+                  if (canRecordAttendance(auth))
+                    _infoCard(
+                      key: const ValueKey('attendanceHistoryCard'),
+                      icon: Icons.fact_check_outlined,
+                      label:
+                          loc?.translate('attendanceHistory') ??
+                          'Yoklama Geçmişi',
+                      value: loc?.translate('view') ?? 'Görüntüle',
+                      onTap: _openAttendanceHistory,
+                    ),
+                  if (canRecordPayment(auth))
+                    _infoCard(
+                      key: const ValueKey('paymentHistoryCard'),
+                      icon: Icons.receipt_long_outlined,
+                      label:
+                          loc?.translate('paymentHistory') ?? 'Ödeme Geçmişi',
+                      value: loc?.translate('view') ?? 'Görüntüle',
+                      onTap: _openPaymentHistory,
+                    ),
                 ];
 
                 return Wrap(
@@ -1188,47 +1265,51 @@ class _MemberDetailPageState extends ConsumerState<MemberDetailPage> {
                                 ),
                                 tooltip: 'Sil',
                                 onPressed: () async {
-                              final confirm = await showDialog<bool>(
-                                context: context,
-                                builder: (ctx) => AlertDialog(
-                                  title: Text(
-                                    loc?.translate('delete') ?? 'Delete',
-                                  ),
-                                  content: Text(
-                                    loc?.translate(
-                                          'deleteLessonPackageConfirm',
-                                        ) ??
-                                        'Are you sure you want to delete this lesson package?',
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.of(ctx).pop(false),
-                                      child: Text(
-                                        loc?.translate('cancel') ?? 'Cancel',
-                                      ),
-                                    ),
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.of(ctx).pop(true),
-                                      child: Text(
+                                  final confirm = await showDialog<bool>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: Text(
                                         loc?.translate('delete') ?? 'Delete',
-                                        style: const TextStyle(
-                                          color: Colors.red,
-                                        ),
                                       ),
+                                      content: Text(
+                                        loc?.translate(
+                                              'deleteLessonPackageConfirm',
+                                            ) ??
+                                            'Are you sure you want to delete this lesson package?',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.of(ctx).pop(false),
+                                          child: Text(
+                                            loc?.translate('cancel') ??
+                                                'Cancel',
+                                          ),
+                                        ),
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.of(ctx).pop(true),
+                                          child: Text(
+                                            loc?.translate('delete') ??
+                                                'Delete',
+                                            style: const TextStyle(
+                                              color: Colors.red,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                              );
-                              if (confirm == true) {
-                                await deleteAssignedLessonPackage(
-                                  assignedId is int
-                                      ? assignedId
-                                      : int.tryParse(assignedId.toString()) ??
-                                            -1,
-                                );
-                              }
+                                  );
+                                  if (confirm == true) {
+                                    await deleteAssignedLessonPackage(
+                                      assignedId is int
+                                          ? assignedId
+                                          : int.tryParse(
+                                                  assignedId.toString(),
+                                                ) ??
+                                                -1,
+                                    );
+                                  }
                                 },
                               ),
                             ],

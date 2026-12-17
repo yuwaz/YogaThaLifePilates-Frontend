@@ -4,6 +4,7 @@ import '../models/attendance.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'subscription_enforcement_provider.dart';
+import 'reports_provider.dart';
 
 final attendanceProvider =
     StateNotifierProvider<AttendanceNotifier, AsyncValue<List<Attendance>>>(
@@ -24,6 +25,8 @@ class AttendanceNotifier extends StateNotifier<AsyncValue<List<Attendance>>> {
   void _clearSignal() {
     clearSubscriptionEnforcementSignal(_ref.read);
   }
+
+  void _markReportsStale() => markReportsStale(_ref.read);
 
   bool _isFetching = false;
   bool _hasLoadedOnce = false;
@@ -57,6 +60,7 @@ class AttendanceNotifier extends StateNotifier<AsyncValue<List<Attendance>>> {
       );
       if (response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         await fetchAttendance(token);
         return null;
       } else {
@@ -152,7 +156,9 @@ class AttendanceNotifier extends StateNotifier<AsyncValue<List<Attendance>>> {
         'salonId': attendance.salonId,
         'date': _formatDateOnly(attendance.date),
       };
-      if (attendance.instructorId != null) {
+      if (attendance.isNoShow) {
+        payload['kind'] = 'no_show';
+      } else if (attendance.instructorId != null) {
         payload['instructorId'] = attendance.instructorId;
       }
       final body = json.encode(payload);
@@ -167,6 +173,7 @@ class AttendanceNotifier extends StateNotifier<AsyncValue<List<Attendance>>> {
       );
       if (response.statusCode == 201) {
         _clearSignal();
+        _markReportsStale();
         await fetchAttendance(token);
         return null;
       } else {
@@ -197,6 +204,7 @@ class AttendanceNotifier extends StateNotifier<AsyncValue<List<Attendance>>> {
       );
       if (response.statusCode == 204) {
         _clearSignal();
+        _markReportsStale();
         await fetchAttendance(token);
         return null;
       } else {
@@ -206,8 +214,8 @@ class AttendanceNotifier extends StateNotifier<AsyncValue<List<Attendance>>> {
           final body = json.decode(response.body);
           if (body is Map && body['error'] != null) errorMsg = body['error'];
         } catch (_) {}
-        lastError = errorMsg;
-        return errorMsg;
+        lastError = '$errorMsg (status code: ${response.statusCode})';
+        return lastError;
       }
     } catch (e) {
       lastError = e.toString();
@@ -224,6 +232,7 @@ class AttendanceNotifier extends StateNotifier<AsyncValue<List<Attendance>>> {
       );
       if (response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         await fetchAttendance(token);
         return null;
       } else {

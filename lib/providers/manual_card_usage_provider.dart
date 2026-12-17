@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../api_config.dart';
 import '../models/manual_card_usage.dart';
 import 'subscription_enforcement_provider.dart';
+import 'reports_provider.dart';
 
 class ManualCardUsageState {
   final List<ManualCardUsage> items;
@@ -52,6 +53,8 @@ class ManualCardUsageNotifier extends StateNotifier<ManualCardUsageState> {
   void _clearSignal() {
     clearSubscriptionEnforcementSignal(_ref.read);
   }
+
+  void _markReportsStale() => markReportsStale(_ref.read);
 
   static String get _baseUrl =>
       '${ApiConfig.baseUrl}/settings/manual-card-usages';
@@ -158,6 +161,7 @@ class ManualCardUsageNotifier extends StateNotifier<ManualCardUsageState> {
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         _clearSignal();
+        _markReportsStale();
         final created = _parseSingleResponse(response.body);
         if (created != null) {
           state = state.copyWith(items: [created, ...state.items], error: null);
@@ -192,6 +196,7 @@ class ManualCardUsageNotifier extends StateNotifier<ManualCardUsageState> {
 
       if (response.statusCode == 200) {
         _clearSignal();
+        _markReportsStale();
         final updated = _parseSingleResponse(response.body) ?? usage;
         final next = state.items
             .map((item) => item.id == updated.id ? updated : item)
@@ -223,6 +228,7 @@ class ManualCardUsageNotifier extends StateNotifier<ManualCardUsageState> {
 
       if (response.statusCode == 200 || response.statusCode == 204) {
         _clearSignal();
+        _markReportsStale();
         final next = state.items.where((item) => item.id != id).toList();
         state = state.copyWith(items: next, error: null);
         return null;

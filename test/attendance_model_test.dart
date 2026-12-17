@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/attendance.dart';
+import 'package:frontend/models/member_self_models.dart';
 
 void main() {
   group('Attendance.fromJson instructor parsing', () {
@@ -52,6 +53,19 @@ void main() {
       final attendance = Attendance.fromJson(baseJson());
       expect(attendance.instructorId, isNull);
       expect(attendance.instructorName, isNull);
+      expect(attendance.kind, 'completed');
+      expect(attendance.isNoShow, isFalse);
+    });
+
+    test('parses no-show kind and its studio-local date', () {
+      final attendance = Attendance.fromJson({
+        ...baseJson(),
+        'kind': 'no_show',
+        'noShowLocalDate': '2026-10-30',
+      });
+      expect(attendance.isNoShow, isTrue);
+      expect(attendance.displayDate, DateTime(2026, 10, 30));
+      expect(attendance.toJson()['kind'], 'no_show');
     });
 
     test('null Instructor map parses safely', () {
@@ -77,5 +91,13 @@ void main() {
       expect(json['instructorId'], 7);
       expect(json['instructorName'], 'ayse');
     });
+  });
+
+  test('member history defaults legacy records to completed', () {
+    final legacy = MemberAttendance.fromJson({'id': 1});
+    final noShow = MemberAttendance.fromJson({'id': 2, 'kind': 'no_show'});
+    expect(legacy.kind, 'completed');
+    expect(legacy.isNoShow, isFalse);
+    expect(noShow.isNoShow, isTrue);
   });
 }
