@@ -323,9 +323,8 @@ class _MainPageState extends ConsumerState<MainPage>
       );
     }
 
-    final banner = SetupProgressBanner(
-      onContinue: (progress, next) => _continueSetup(progress, next, navItems),
-    );
+    void onContinue(StudioSetupProgress progress, String? next) =>
+        _continueSetup(progress, next, navItems);
 
     // 1 nav item: show only that page, no BottomNavigationBar
     if (navItems.length == 1) {
@@ -334,11 +333,9 @@ class _MainPageState extends ConsumerState<MainPage>
         children: [
           Scaffold(
             backgroundColor: AppDesignTokens.backgroundPrimary,
-            body: Column(
-              children: [
-                banner,
-                Expanded(child: navItems[0].page),
-              ],
+            body: _SetupBannerHost(
+              onContinue: onContinue,
+              child: navItems[0].page,
             ),
           ),
           const GuidedTourOverlay(),
@@ -355,16 +352,12 @@ class _MainPageState extends ConsumerState<MainPage>
       children: [
         Scaffold(
           backgroundColor: AppDesignTokens.backgroundPrimary,
-          body: Column(
-            children: [
-              banner,
-              Expanded(
-                child: IndexedStack(
-                  index: _selectedIndex,
-                  children: navItems.map((item) => item.page).toList(),
-                ),
-              ),
-            ],
+          body: _SetupBannerHost(
+            onContinue: onContinue,
+            child: IndexedStack(
+              index: _selectedIndex,
+              children: navItems.map((item) => item.page).toList(),
+            ),
           ),
           bottomNavigationBar: (hideBottomNavigation || keyboardVisible)
               ? null
@@ -410,6 +403,50 @@ class _NavItem {
   final Widget page;
   final String permissionKey;
   _NavItem(this.label, this.icon, this.page, {required this.permissionKey});
+}
+
+/// Lays out the shared setup banner directly above the active tab content.
+///
+/// The MainPage Scaffold has no AppBar, so its body starts under the system
+/// status bar while MediaQuery still reports the top inset for the tab's own
+/// AppBar to consume. With the banner visible that produced two defects: the
+/// banner was drawn under the status bar and the tab AppBar padded for the
+/// inset again, leaving a gap below the banner. Here the banner absorbs the
+/// top inset exactly once (SafeArea) and the inset is removed from the tab
+/// content's MediaQuery. When the banner is hidden nothing is removed, so the
+/// tab is laid out exactly as before. The widget tree shape is constant in
+/// both states so tab pages keep their state when the banner toggles.
+class _SetupBannerHost extends ConsumerWidget {
+  final SetupContinueAction onContinue;
+  final Widget child;
+
+  const _SetupBannerHost({required this.onContinue, required this.child});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final visible = shouldShowSetupProgressBanner(
+      ref.watch(authProvider),
+      ref.watch(studioSetupProgressProvider),
+    );
+    return Column(
+      children: [
+        if (visible)
+          SafeArea(
+            bottom: false,
+            child: SetupProgressBanner(onContinue: onContinue),
+          )
+        else
+          const SizedBox.shrink(),
+        Expanded(
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: visible,
+            child: child,
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _SubscriptionRecoveryScaffold extends ConsumerWidget {

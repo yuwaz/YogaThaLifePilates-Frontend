@@ -236,6 +236,52 @@ void main() {
     });
   });
 
+  testWidgets('with a status bar inset the banner sits below it and flush '
+      'above the tab header', (tester) async {
+    const topInset = 47.0;
+    tester.view.padding = FakeViewPadding(top: topInset * 3);
+    addTearDown(tester.view.resetPadding);
+    await run(tester, progress(done: 1), () async {
+      await tester.pumpWidget(harness(owner: true));
+      await settle(tester);
+
+      final membersAppBar = find.descendant(
+        of: find.byType(MembersPage),
+        matching: find.byType(AppBar),
+      );
+      final bannerRect = tester.getRect(banner);
+      final appBarRect = tester.getRect(membersAppBar);
+      // Not under the status bar.
+      expect(bannerRect.top, moreOrLessEquals(topInset));
+      // No duplicated safe-area gap between banner and the page header.
+      expect(appBarRect.top, moreOrLessEquals(bannerRect.bottom));
+      final toolbarHeight = tester.widget<AppBar>(membersAppBar).toolbarHeight!;
+      expect(appBarRect.height, moreOrLessEquals(toolbarHeight));
+      expect(find.byType(BottomNavigationBar), findsOneWidget);
+    });
+  });
+
+  testWidgets('hidden banner leaves the tab header handling the inset itself', (
+    tester,
+  ) async {
+    const topInset = 47.0;
+    tester.view.padding = FakeViewPadding(top: topInset * 3);
+    addTearDown(tester.view.resetPadding);
+    await run(tester, progress(done: 1, legacy: true), () async {
+      await tester.pumpWidget(harness(owner: true));
+      await settle(tester);
+      expect(banner, findsNothing);
+      final membersAppBar = find.descendant(
+        of: find.byType(MembersPage),
+        matching: find.byType(AppBar),
+      );
+      final appBarRect = tester.getRect(membersAppBar);
+      final toolbarHeight = tester.widget<AppBar>(membersAppBar).toolbarHeight!;
+      expect(appBarRect.top, moreOrLessEquals(0));
+      expect(appBarRect.height, moreOrLessEquals(toolbarHeight + topInset));
+    });
+  });
+
   testWidgets('Skip setup ends the tour without navigating', (tester) async {
     await run(tester, progress(done: 1), () async {
       await tester.pumpWidget(harness(owner: true));
